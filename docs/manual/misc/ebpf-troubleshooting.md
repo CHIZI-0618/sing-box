@@ -266,6 +266,24 @@ running sing-ebpf owners; map names are labels, not classification keys. The
 host-wide probe still uses the `sb_` naming convention and can see another
 visible sing-ebpf process in the same kernel.
 
+`instance_id` identifies the lifetime of an inbound. Compare cumulative counters
+only between samples with the same non-empty ID. `counter_samples` reports
+availability, collection time, and errors for each active kernel-counter source.
+Each source also has an `instance_id`, which changes if interface reconciliation
+replaces its backend. When a source is unavailable, its numeric fields are not
+valid zeroes. Do not derive a delta or rate across a failed sample or a changed
+source instance. A collection failure does not by
+itself prove that the data plane has failed.
+
+Deep inspection shares a two-second time budget and a 262,144-entry work budget
+across an inbound's maps. The API request also carries cancellation across
+inbounds. Socket metadata uses batch lookup where supported and falls back to
+bounded per-key reads on older kernels. Cancelled, failed, or unfinished scans
+report `occupancy_mode: partial_scan` and `pressure: unavailable`; their partial
+counts do not establish occupancy percentages or recovery. These limits apply
+between kernel operations; an executing syscall cannot be interrupted by the
+diagnostic context. Deep results may be cached for five seconds.
+
 ## Startup and attachment failures
 
 Run the non-attaching probe with the same UID, capabilities, namespace, cgroup

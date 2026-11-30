@@ -3,6 +3,7 @@
 package ebpf
 
 import (
+	"context"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -40,6 +41,8 @@ func diagnosticsForAPI(diagnostics EBPFDiagnostics) adapter.EBPFRuntimeDiagnosti
 		})
 	}
 	result := adapter.EBPFRuntimeDiagnostics{
+		InstanceID:                      diagnostics.InstanceID,
+		CounterSamples:                  diagnostics.CounterSamples,
 		SchemaVersion:                   diagnostics.SchemaVersion,
 		ObservedAt:                      diagnostics.ObservedAt,
 		Tag:                             diagnostics.Tag,
@@ -218,10 +221,18 @@ func convertBypassRuleSetBackendState(states map[string]BypassRuleSetBackendStat
 	return converted
 }
 
-func (i *Inbound) EBPFKernelRuntime() adapter.EBPFKernelRuntimeDiagnostics {
+func (i *Inbound) EBPFKernelRuntime(ctx context.Context) adapter.EBPFKernelRuntimeDiagnostics {
+	i.kernelRuntimeAPIOnce.Do(func() { i.kernelRuntimeAPIGate = make(chan struct{}, 1) })
+	select {
+	case i.kernelRuntimeAPIGate <- struct{}{}:
+		defer func() { <-i.kernelRuntimeAPIGate }()
+	case <-ctx.Done():
+		return kernelRuntimeForAPI(time.Now(), commonEBPF.RuntimeState{MapOccupancy: commonEBPF.MapOccupancyReport{Status: "unknown", Error: ctx.Err().Error()}})
+	}
 	now := time.Now()
-	i.kernelRuntimeAPIAccess.Lock()
-	defer i.kernelRuntimeAPIAccess.Unlock()
+	if err := ctx.Err(); err != nil {
+		return kernelRuntimeForAPI(now, commonEBPF.RuntimeState{MapOccupancy: commonEBPF.MapOccupancyReport{Status: "unknown", Error: err.Error()}})
+	}
 	if !i.kernelRuntimeAPIAt.IsZero() && now.Sub(i.kernelRuntimeAPIAt) < 5*time.Second {
 		return i.kernelRuntimeAPIValue
 	}
@@ -240,9 +251,12 @@ func (i *Inbound) EBPFKernelRuntime() adapter.EBPFKernelRuntimeDiagnostics {
 		owners = append(owners, shared.sharedBackendInstance())
 	}
 	i.lifecycleAccess.Unlock()
-	diagnostics := kernelRuntimeForAPI(now, inspectKernelRuntimeOwners(owners...))
-	i.kernelRuntimeAPIAt = now
-	i.kernelRuntimeAPIValue = diagnostics
+	diagnostics := kernelRuntimeForAPI(now, inspectKernelRuntimeOwners(ctx, owners...))
+	// A caller cancelling a scan must not poison the cache for other callers.
+	if ctx.Err() == nil {
+		i.kernelRuntimeAPIAt = time.Now()
+		i.kernelRuntimeAPIValue = diagnostics
+	}
 	return diagnostics
 }
 

@@ -8,7 +8,9 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 )
 
-func (s *StartedService) GetEBPFDiagnostics(_ context.Context, request *EBPFDiagnosticsRequest) (*EBPFDiagnosticsResponse, error) {
+func (s *StartedService) GetEBPFDiagnostics(ctx context.Context, request *EBPFDiagnosticsRequest) (*EBPFDiagnosticsResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	s.serviceAccess.RLock()
 	defer s.serviceAccess.RUnlock()
 	if s.serviceStatus.Status != ServiceStatus_STARTED || s.instance == nil {
@@ -28,7 +30,7 @@ func (s *StartedService) GetEBPFDiagnostics(_ context.Context, request *EBPFDiag
 		}
 		entry := marshalEBPFDiagnostics(provider.EBPFDiagnostics())
 		if request.GetDeep() {
-			entry.KernelRuntime = marshalEBPFKernelRuntime(provider.EBPFKernelRuntime())
+			entry.KernelRuntime = marshalEBPFKernelRuntime(provider.EBPFKernelRuntime(ctx))
 			response.KernelRuntime = mergeEBPFKernelRuntime(response.KernelRuntime, entry.KernelRuntime)
 		}
 		response.Inbounds = append(response.Inbounds, entry)
@@ -84,6 +86,7 @@ func marshalEBPFKernelRuntime(source adapter.EBPFKernelRuntimeDiagnostics) *EBPF
 
 func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundDiagnostics {
 	destination := &EBPFInboundDiagnostics{
+		InstanceID:                      source.InstanceID,
 		ObservedAt:                      source.ObservedAt.UnixMilli(),
 		Tag:                             source.Tag,
 		State:                           source.State,
@@ -239,6 +242,11 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			Mechanism:      attachment.Mechanism,
 			IcmpEchoReply:  attachment.ICMPEchoReply,
 			Slot:           int32(attachment.Slot),
+		})
+	}
+	for _, sample := range source.CounterSamples {
+		destination.CounterSamples = append(destination.CounterSamples, &EBPFCounterSample{
+			Source: sample.Source, Available: sample.Available, ObservedAt: sample.ObservedAt.UnixMilli(), Error: sample.Error, InstanceID: sample.InstanceID,
 		})
 	}
 	return destination

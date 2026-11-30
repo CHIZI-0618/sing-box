@@ -3,6 +3,8 @@
 package ebpf
 
 import (
+	"crypto/rand"
+	"errors"
 	"sort"
 	"time"
 
@@ -49,9 +51,13 @@ func (i *Inbound) Diagnostics() EBPFDiagnostics {
 // Keeping this separate lets startup emit its summary without recursively
 // acquiring the lifecycle lock it already holds.
 func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
+	if i.diagnosticsInstanceID == "" {
+		i.diagnosticsInstanceID = rand.Text()
+	}
 	// Keep runtime owners alive while their kernel-backed diagnostics are read.
 	runtime := i.runtimeSnapshotLocked()
 	diagnostics := EBPFDiagnostics{
+		InstanceID:      i.diagnosticsInstanceID,
 		SchemaVersion:   adapter.EBPFDiagnosticsSchemaVersion,
 		ObservedAt:      time.Now(),
 		Tag:             i.Tag(),
@@ -309,12 +315,16 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		diagnostics.UDPNAT.add(shared.udpNat.diagnostics())
 	}
 	if backend := runtime.cgroupBackend; backend != nil {
+		var sampleError error
 		if drops, err := backend.UDPReleaseNotificationDrops(); err == nil {
 			diagnostics.CgroupRecoveryRingbufDrops = drops
+		} else {
+			sampleError = errors.Join(sampleError, err)
 		}
 		readStat := func(stat commonEBPF.CgroupUDPStat) uint64 {
 			value, err := backend.UDPReleaseStat(stat)
 			if err != nil {
+				sampleError = errors.Join(sampleError, err)
 				return 0
 			}
 			return value
@@ -325,6 +335,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		diagnostics.UDPNAT.UDPPeerAdmissionFailures = readStat(commonEBPF.CgroupUDPStatUDPPeerFailure)
 		diagnostics.UDPNAT.TCPPeerAdmissionFailures = readStat(commonEBPF.CgroupUDPStatTCPPeerFailure)
 		diagnostics.UDPNAT.UDPRecoveryAdmissionFailures = readStat(commonEBPF.CgroupUDPStatUDPRecoveryFailure)
+		i.recordCounterSample(&diagnostics, "cgroup", backend, sampleError)
 	}
 	diagnostics.UDPReplySockets = i.udpReplySockets.snapshot()
 
@@ -334,11 +345,16 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		sharedRewriteBackend = shared.sharedBackendInstance()
 	}
 	if sharedRewriteBackend != nil {
+		var sampleError error
 		if failures, err := sharedRewriteBackend.TokenReservationFailures(); err == nil {
 			diagnostics.Counters.TokenReservationFailures = failures
+		} else {
+			sampleError = errors.Join(sampleError, err)
 		}
 		if failures, err := sharedRewriteBackend.RewriteFailures(); err == nil {
 			diagnostics.Counters.RewriteFailures = failures
+		} else {
+			sampleError = errors.Join(sampleError, err)
 		}
 		// These counters were added after the original alpha.9 library API.
 		// Use an optional capability interface so a sing-box binary built with
@@ -346,19 +362,33 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		if stats, ok := any(sharedRewriteBackend).(sharedNetworkFragmentPassStats); ok {
 			if passes, err := stats.IngressFragmentPasses(); err == nil {
 				diagnostics.Counters.SharedIngressFragmentPasses = passes
+			} else {
+				sampleError = errors.Join(sampleError, err)
 			}
 			if passes, err := stats.EgressFragmentPasses(); err == nil {
 				diagnostics.Counters.SharedEgressFragmentPasses = passes
+			} else {
+				sampleError = errors.Join(sampleError, err)
 			}
 		}
+		i.recordCounterSample(&diagnostics, "shared_rewrite", sharedRewriteBackend, sampleError)
 	}
 	// fakeip_icmp can be hosted independently by the TC backend (local TC,
 	// shared socket_assign) and by the shared packet-rewrite backend at the
 	// same time -- each loads its own copy of the object -- so their counts
 	// are summed rather than one overwriting the other.
-	addFakeIPICMPCounters(&diagnostics.Counters, runtime.tcBackend(), sharedRewriteBackend)
+	if (runtime.tcBackend() != nil && runtime.tcBackend().ICMPEchoReplyEnabled()) ||
+		(sharedRewriteBackend != nil && sharedRewriteBackend.ICMPEchoReplyEnabled()) {
+		owners := struct {
+			tc     *commonEBPF.TCBackend
+			shared *commonEBPF.SharedPacketRewriteBackend
+		}{runtime.tcBackend(), sharedRewriteBackend}
+		i.recordCounterSample(&diagnostics, "fakeip_icmp", owners, addFakeIPICMPCounters(&diagnostics.Counters, owners.tc, owners.shared))
+	}
 	if tcBackend := runtime.tcBackend(); tcBackend != nil {
-		if stats, err := tcBackend.Stats(); err == nil {
+		stats, err := tcBackend.Stats()
+		i.recordCounterSample(&diagnostics, "tc", tcBackend, err)
+		if err == nil {
 			diagnostics.Counters.TCSocketLookupFailures = stats.SocketLookupFailures
 			diagnostics.Counters.TCSKAssignFailures = stats.SKAssignFailures
 			diagnostics.Counters.TCAssignmentUpdateFailures = stats.AssignmentUpdateFailures
@@ -376,7 +406,9 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	if tracker, ok := i.processTracker.(interface {
 		Stats() (commonEBPF.ProcessTrackerStats, error)
 	}); ok {
-		if stats, err := tracker.Stats(); err == nil {
+		stats, err := tracker.Stats()
+		i.recordCounterSample(&diagnostics, "process", tracker, err)
+		if err == nil {
 			diagnostics.Counters.ProcessOwnerUpdateFailures = stats.OwnerUpdateFailures
 			diagnostics.Counters.ProcessMetadataUpdateFailures = stats.MetadataUpdateFailures
 		}
@@ -385,6 +417,29 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	diagnostics.State = deriveDiagnosticsState(diagnostics)
 	diagnostics.CurrentIssue = deriveCurrentIssue(diagnostics)
 	return diagnostics
+}
+
+type counterSourceIdentity struct {
+	owner      any // Comparable runtime-owner pointers, or a tuple of those pointers.
+	instanceID string
+}
+
+// Called under lifecycleAccess. Interface reconciliation may replace a source
+// and reset its counter maps without replacing the inbound itself.
+func (i *Inbound) recordCounterSample(d *EBPFDiagnostics, source string, owner any, err error) {
+	if i.diagnosticsCounterSources == nil {
+		i.diagnosticsCounterSources = make(map[string]counterSourceIdentity)
+	}
+	identity := i.diagnosticsCounterSources[source]
+	if identity.owner != owner {
+		identity = counterSourceIdentity{owner: owner, instanceID: rand.Text()}
+		i.diagnosticsCounterSources[source] = identity
+	}
+	sample := adapter.EBPFCounterSample{InstanceID: identity.instanceID, Source: source, Available: err == nil, ObservedAt: time.Now()}
+	if err != nil {
+		sample.Error = err.Error()
+	}
+	d.CounterSamples = append(d.CounterSamples, sample)
 }
 
 func deriveCurrentIssue(d EBPFDiagnostics) string {
@@ -478,18 +533,21 @@ type fakeIPICMPCounterSource interface {
 	ICMPEchoRewriteFailureCount() (uint64, error)
 }
 
-func addFakeIPICMPCounters(counters *EBPFCounters, sources ...fakeIPICMPCounterSource) {
+func addFakeIPICMPCounters(counters *EBPFCounters, sources ...fakeIPICMPCounterSource) error {
+	var sampleError error
 	for _, source := range sources {
 		if source == nil || !source.ICMPEchoReplyEnabled() {
 			continue
 		}
-		replies, _ := source.ICMPEchoReplyCount()
-		passThrough, _ := source.ICMPEchoPassThroughCount()
-		rewriteFailures, _ := source.ICMPEchoRewriteFailureCount()
+		replies, replyErr := source.ICMPEchoReplyCount()
+		passThrough, passErr := source.ICMPEchoPassThroughCount()
+		rewriteFailures, rewriteErr := source.ICMPEchoRewriteFailureCount()
+		sampleError = errors.Join(sampleError, replyErr, passErr, rewriteErr)
 		counters.FakeIPICMPReplies += replies
 		counters.FakeIPICMPPassThrough += passThrough
 		counters.FakeIPICMPRewriteFailureDrops += rewriteFailures
 	}
+	return sampleError
 }
 
 // deriveDiagnosticsState computes EBPFDiagnostics.State from the rest of the

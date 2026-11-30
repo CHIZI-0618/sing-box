@@ -1,16 +1,19 @@
 package adapter
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // EBPFDiagnosticsSchemaVersion versions the complete GetEBPFDiagnostics
 // response. It remains available even when no eBPF inbound is running.
-const EBPFDiagnosticsSchemaVersion = 28
+const EBPFDiagnosticsSchemaVersion = 29
 
 // EBPFDiagnosticsProvider exposes a running inbound's eBPF state to the
 // sing-box API without coupling the API service to the optional eBPF package.
 type EBPFDiagnosticsProvider interface {
 	EBPFDiagnostics() EBPFRuntimeDiagnostics
-	EBPFKernelRuntime() EBPFKernelRuntimeDiagnostics
+	EBPFKernelRuntime(context.Context) EBPFKernelRuntimeDiagnostics
 }
 
 type EBPFKernelRuntimeDiagnostics struct {
@@ -68,10 +71,12 @@ type EBPFSelfBypassFallbackAttempt struct {
 }
 
 type EBPFRuntimeDiagnostics struct {
-	SchemaVersion int
-	ObservedAt    time.Time
-	Tag           string
-	State         string
+	InstanceID     string
+	CounterSamples []EBPFCounterSample
+	SchemaVersion  int
+	ObservedAt     time.Time
+	Tag            string
+	State          string
 
 	LocalEnabled                    bool
 	LocalDataPlane                  string
@@ -170,6 +175,16 @@ type EBPFRuntimeDiagnostics struct {
 	UDPNAT          EBPFUDPNATDiagnostics
 	UDPReplySockets EBPFUDPReplySocketDiagnostics
 	Counters        EBPFCounters
+}
+
+// EBPFCounterSample qualifies one group of kernel-backed counters. Failed
+// reads are unavailable observations, not evidence of zero activity.
+type EBPFCounterSample struct {
+	InstanceID string    `json:"instance_id"`
+	Source     string    `json:"source"`
+	Available  bool      `json:"available"`
+	ObservedAt time.Time `json:"observed_at"`
+	Error      string    `json:"error,omitempty"`
 }
 
 // EBPFPolicyEpochDiagnostics describes convergence of the independently

@@ -973,6 +973,16 @@ message EBPFInboundDiagnostics {
   uint64 tcAssignmentSampledPeak = 106;
   uint64 tcReturnSampledPeak = 107;
   repeated EBPFSelfBypassFallbackAttempt localSelfBypassFallbackAttempts = 108;
+  string instanceID = 109;
+  repeated EBPFCounterSample counterSamples = 110;
+}
+
+message EBPFCounterSample {
+  string source = 1;
+  bool available = 2;
+  int64 observedAt = 3;
+  string error = 4;
+  string instanceID = 5;
 }
 
 message EBPFAttachmentDiagnostics {

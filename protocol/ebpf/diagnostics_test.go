@@ -23,6 +23,68 @@ type captureLogger struct {
 	infoMessages  []string
 }
 
+type diagnosticStatsTracker struct {
+	processTrackerOwner
+	err error
+}
+
+func (t diagnosticStatsTracker) Stats() (commonEBPF.ProcessTrackerStats, error) {
+	return commonEBPF.ProcessTrackerStats{}, t.err
+}
+
+func TestCounterSampleValidityAndInstanceIdentity(t *testing.T) {
+	i := &Inbound{}
+	tracker := &diagnosticStatsTracker{err: errors.New("counter map unavailable")}
+	i.processTracker = tracker
+	failed := i.Diagnostics()
+	if len(failed.CounterSamples) != 1 || failed.CounterSamples[0].Available ||
+		failed.CounterSamples[0].Error != "counter map unavailable" || failed.CounterSamples[0].ObservedAt.IsZero() {
+		t.Fatalf("failed read reported as zero: %+v", failed.CounterSamples)
+	}
+	tracker.err = nil
+	valid := i.Diagnostics()
+	if valid.CounterSamples[0].InstanceID == "" || valid.CounterSamples[0].InstanceID != failed.CounterSamples[0].InstanceID {
+		t.Fatal("source lifetime changed without replacing its owner")
+	}
+	i.processTracker = &diagnosticStatsTracker{}
+	replaced := i.Diagnostics()
+	if replaced.CounterSamples[0].InstanceID == valid.CounterSamples[0].InstanceID {
+		t.Fatal("replacement source reused old counter identity")
+	}
+	if !valid.CounterSamples[0].Available || valid.CounterSamples[0].Error != "" || valid.Counters.ProcessOwnerUpdateFailures != 0 {
+		t.Fatalf("valid zero not preserved: %+v", valid.CounterSamples)
+	}
+	other := (&Inbound{}).Diagnostics()
+	if failed.InstanceID == "" || failed.InstanceID != valid.InstanceID || failed.InstanceID == other.InstanceID {
+		t.Fatal("diagnostics must identify the lifetime of an inbound")
+	}
+	api := diagnosticsForAPI(failed)
+	if api.InstanceID != failed.InstanceID || api.CounterSamples[0].Available || api.CounterSamples[0].Error == "" {
+		t.Fatalf("API lost sample validity: %+v", api)
+	}
+}
+
+func TestKernelRuntimeCancellationWhileAnotherRequestRuns(t *testing.T) {
+	i := &Inbound{}
+	i.kernelRuntimeAPIOnce.Do(func() { i.kernelRuntimeAPIGate = make(chan struct{}, 1) })
+	i.kernelRuntimeAPIGate <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	result := i.EBPFKernelRuntime(ctx)
+	if result.MapOccupancy.Status != "unknown" || result.MapOccupancy.Error != context.Canceled.Error() || !i.kernelRuntimeAPIAt.IsZero() {
+		t.Fatalf("cancelled request was cached or reported healthy: %+v", result)
+	}
+}
+
+func TestClosedTCCountersAreUnavailable(t *testing.T) {
+	i := &Inbound{}
+	i.tcDataPlane = &testTCRuntime{backend: &commonEBPF.TCBackend{}}
+	snapshot := i.Diagnostics()
+	if len(snapshot.CounterSamples) != 1 || snapshot.CounterSamples[0].Source != "tc" || snapshot.CounterSamples[0].Available || snapshot.CounterSamples[0].Error == "" {
+		t.Fatalf("closed TC stats silently became zero: %+v", snapshot.CounterSamples)
+	}
+}
+
 func TestStructuredEBPFEventIsJSON(t *testing.T) {
 	message := ebpfStructuredEvent("tc_runtime", map[string]any{
 		"network": "tcp,udp",
@@ -95,8 +157,8 @@ func TestEBPFDiagnosticsUsesShortRequestDrivenCache(t *testing.T) {
 	if !first.ObservedAt.Equal(second.ObservedAt) {
 		t.Fatalf("cache miss inside TTL: first=%v second=%v", first.ObservedAt, second.ObservedAt)
 	}
-	firstRuntime := inbound.EBPFKernelRuntime()
-	secondRuntime := inbound.EBPFKernelRuntime()
+	firstRuntime := inbound.EBPFKernelRuntime(context.Background())
+	secondRuntime := inbound.EBPFKernelRuntime(context.Background())
 	if !firstRuntime.ObservedAt.Equal(secondRuntime.ObservedAt) {
 		t.Fatalf("kernel runtime cache miss inside TTL: first=%v second=%v", firstRuntime.ObservedAt, secondRuntime.ObservedAt)
 	}
@@ -208,12 +270,12 @@ func TestEBPFDiagnosticsIncludesEffectiveTCState(t *testing.T) {
 }
 
 func TestEBPFDiagnosticsSchemaVersionIncludesEffectiveRuntimeFields(t *testing.T) {
-	if adapter.EBPFDiagnosticsSchemaVersion != 28 {
-		t.Fatalf("schema version = %d, want 28 after diagnostics semantics update", adapter.EBPFDiagnosticsSchemaVersion)
+	if adapter.EBPFDiagnosticsSchemaVersion != 29 {
+		t.Fatalf("schema version = %d, want 29 after diagnostics semantics update", adapter.EBPFDiagnosticsSchemaVersion)
 	}
 	diagnostics := diagnosticsForAPI(EBPFDiagnostics{SchemaVersion: adapter.EBPFDiagnosticsSchemaVersion, LocalCgroupAttachMode: "link_create"})
-	if diagnostics.SchemaVersion != 28 {
-		t.Fatalf("diagnostics schema version = %d, want 28", diagnostics.SchemaVersion)
+	if diagnostics.SchemaVersion != 29 {
+		t.Fatalf("diagnostics schema version = %d, want 29", diagnostics.SchemaVersion)
 	}
 }
 

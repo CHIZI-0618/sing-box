@@ -17,6 +17,18 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
+func TestMarshalEBPFCounterSamples(t *testing.T) {
+	now := time.Now()
+	result := marshalEBPFDiagnostics(adapter.EBPFRuntimeDiagnostics{
+		InstanceID:     "runtime-one",
+		CounterSamples: []adapter.EBPFCounterSample{{Source: "tc", Available: false, ObservedAt: now, Error: "closed map"}},
+	})
+	if result.InstanceID != "runtime-one" || len(result.CounterSamples) != 1 || result.CounterSamples[0].Available ||
+		result.CounterSamples[0].ObservedAt != now.UnixMilli() || result.CounterSamples[0].Error != "closed map" {
+		t.Fatalf("counter sample contract lost: %+v", result)
+	}
+}
+
 type testEBPFInbound struct {
 	tag         string
 	diagnostics adapter.EBPFRuntimeDiagnostics
@@ -31,7 +43,7 @@ func (i *testEBPFInbound) EBPFDiagnostics() adapter.EBPFRuntimeDiagnostics {
 	return i.diagnostics
 }
 
-func (i *testEBPFInbound) EBPFKernelRuntime() adapter.EBPFKernelRuntimeDiagnostics {
+func (i *testEBPFInbound) EBPFKernelRuntime(context.Context) adapter.EBPFKernelRuntimeDiagnostics {
 	return i.runtime
 }
 

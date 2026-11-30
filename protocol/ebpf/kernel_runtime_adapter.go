@@ -2,7 +2,11 @@
 
 package ebpf
 
-import commonEBPF "github.com/CHIZI-0618/sing-ebpf"
+import (
+	"context"
+
+	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
+)
 
 // kernelRuntimeOwner is the complete sing-ebpf diagnostics boundary used by
 // the inbound. Backend-specific resource IDs and metadata stay inside the
@@ -11,12 +15,12 @@ type kernelRuntimeOwner interface {
 	RuntimeResources() commonEBPF.RuntimeResources
 }
 
-func inspectKernelRuntimeOwners(owners ...kernelRuntimeOwner) commonEBPF.RuntimeState {
+func inspectKernelRuntimeOwners(ctx context.Context, owners ...kernelRuntimeOwner) commonEBPF.RuntimeState {
 	resources := make([]commonEBPF.RuntimeResources, 0, len(owners))
 	for _, owner := range owners {
 		if owner != nil {
 			resources = append(resources, owner.RuntimeResources())
 		}
 	}
-	return commonEBPF.InspectRuntimeResources(resources...)
+	return commonEBPF.InspectRuntimeResourcesContext(ctx, resources...)
 }

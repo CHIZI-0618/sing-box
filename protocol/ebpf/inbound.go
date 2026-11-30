@@ -80,26 +80,28 @@ type inboundResources struct {
 }
 
 type inboundWorkers struct {
-	policyWake                chan struct{}
-	policyCancel              context.CancelFunc
-	policyDone                chan struct{}
-	cgroupReleaseWait         sync.WaitGroup
-	cgroupRecoveryAccess      sync.Mutex
-	cgroupRecoveryCancel      context.CancelFunc
-	cgroupRecoveryDone        chan struct{}
+	policyWake                  chan struct{}
+	policyCancel                context.CancelFunc
+	policyDone                  chan struct{}
+	cgroupReleaseWait           sync.WaitGroup
+	cgroupRecoveryAccess        sync.Mutex
+	cgroupRecoveryCancel        context.CancelFunc
+	cgroupRecoveryDone          chan struct{}
 	cgroupRecoveryEvents        chan commonEBPF.UDPReleaseEvent
 	cgroupRecoverySweepWake     chan struct{}
 	cgroupRecoveryExpiryWake    chan struct{}
 	cgroupRecoveryExpiryPending bool
 	cgroupRecoveryReaderError   chan struct{}
-	interfaceMonitor          tcInterfaceMonitor
-	tcAssignmentWake          chan struct{}
-	tcAssignmentJanitorAccess sync.Mutex
-	tcAssignmentJanitorCancel context.CancelFunc
-	tcAssignmentJanitorDone   chan struct{}
+	interfaceMonitor            tcInterfaceMonitor
+	tcAssignmentWake            chan struct{}
+	tcAssignmentJanitorAccess   sync.Mutex
+	tcAssignmentJanitorCancel   context.CancelFunc
+	tcAssignmentJanitorDone     chan struct{}
 }
 
 type inboundDiagnostics struct {
+	diagnosticsCounterSources     map[string]counterSourceIdentity
+	diagnosticsInstanceID         string
 	networkGeneration             uint64
 	udpWarnings                   udpWarningLimiters
 	tcpWarnings                   warningLimiter
@@ -139,9 +141,10 @@ type inboundDiagnostics struct {
 	diagnosticsAPIAt     time.Time
 	diagnosticsAPIValue  adapter.EBPFRuntimeDiagnostics
 	// kernelRuntimeAPICache protects expensive global program/map enumeration.
-	kernelRuntimeAPIAccess sync.Mutex
-	kernelRuntimeAPIAt     time.Time
-	kernelRuntimeAPIValue  adapter.EBPFKernelRuntimeDiagnostics
+	kernelRuntimeAPIOnce  sync.Once
+	kernelRuntimeAPIGate  chan struct{}
+	kernelRuntimeAPIAt    time.Time
+	kernelRuntimeAPIValue adapter.EBPFKernelRuntimeDiagnostics
 }
 
 type Inbound struct {

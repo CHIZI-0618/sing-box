@@ -5,6 +5,8 @@ package ebpf
 import (
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
+
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 )
 
@@ -118,10 +120,12 @@ func (d *UDPNATDiagnostics) add(other UDPNATDiagnostics) {
 // this is computed from live state (Inbound.Diagnostics), not probed from a
 // separate process.
 type EBPFDiagnostics struct {
-	SchemaVersion int       `json:"schema_version"`
-	ObservedAt    time.Time `json:"observed_at"`
-	Tag           string    `json:"tag"`
-	State         string    `json:"state"`
+	InstanceID     string                      `json:"instance_id"`
+	CounterSamples []adapter.EBPFCounterSample `json:"counter_samples"`
+	SchemaVersion  int                         `json:"schema_version"`
+	ObservedAt     time.Time                   `json:"observed_at"`
+	Tag            string                      `json:"tag"`
+	State          string                      `json:"state"`
 
 	LocalEnabled                    bool       `json:"local_enabled"`
 	LocalDataPlane                  string     `json:"local_data_plane,omitempty"`
