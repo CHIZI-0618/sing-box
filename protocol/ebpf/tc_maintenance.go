@@ -70,14 +70,14 @@ func (i *Inbound) requestTCAssignmentMaintenance() {
 
 func (i *Inbound) runTCAssignmentJanitor(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
-	ticker := time.NewTicker(dataPlaneMaintenanceSchedule.watchdog)
+	ticker := time.NewTicker(dataPlaneMaintenanceSchedule.Watchdog)
 	defer ticker.Stop()
 	job := newMaintenanceJob(dataPlaneMaintenanceSchedule)
 	for {
 		// Leave one wake queued during a cooldown/continuation instead of
 		// waking this goroutine and resetting its timer for every UDP packet.
 		var wake <-chan struct{}
-		if job.continuation == nil {
+		if job.channel() == nil {
 			wake = i.tcAssignmentWake
 		}
 		select {
@@ -86,8 +86,8 @@ func (i *Inbound) runTCAssignmentJanitor(ctx context.Context, done chan<- struct
 			return
 		case <-wake:
 		case <-ticker.C:
-		case <-job.continuation:
-			job.continuation = nil
+		case <-job.channel():
+			job.acknowledge()
 		}
 		i.maintainTCAssignments(&job)
 	}
@@ -143,11 +143,14 @@ func (i *Inbound) sweepTCAssignmentMaintenance() (bool, error) {
 }
 
 func updateTCAssignmentPressure(active bool, belowExitRounds uint32, usage commonEBPF.MapUsage) (bool, uint32, bool, bool) {
-	return updateMapPressure(active, belowExitRounds, usage, mapPressureHysteresis{
-		enterPercent: tcAssignmentPressureEnterPercent,
-		exitPercent:  tcAssignmentPressureExitPercent,
-		exitRounds:   tcAssignmentPressureExitRounds,
-	})
+	return updateMapPressure(
+		active,
+		belowExitRounds,
+		usage,
+		tcAssignmentPressureEnterPercent,
+		tcAssignmentPressureExitPercent,
+		tcAssignmentPressureExitRounds,
+	)
 }
 
 func (i *Inbound) recordTCAssignmentSweep(result commonEBPF.TCFlowSweepResult) {

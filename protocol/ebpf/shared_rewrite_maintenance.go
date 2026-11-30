@@ -7,6 +7,7 @@ import (
 	"time"
 
 	ECommon "github.com/CHIZI-0618/sing-ebpf"
+	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
 )
 
 func (s *sharedRewrite) startFlowJanitor() {
@@ -39,7 +40,7 @@ func (s *sharedRewrite) stopFlowJanitor() {
 
 func (s *sharedRewrite) runFlowJanitor(ctx context.Context, done chan<- struct{}) {
 	defer close(done)
-	tcTicker := time.NewTicker(dataPlaneMaintenanceSchedule.watchdog)
+	tcTicker := time.NewTicker(dataPlaneMaintenanceSchedule.Watchdog)
 	defer tcTicker.Stop()
 	// Independent jobs share scheduling semantics, never one another's state.
 	tcJob := newMaintenanceJob(dataPlaneMaintenanceSchedule)
@@ -90,7 +91,7 @@ func (s *sharedRewrite) runFlowJanitor(ctx context.Context, done chan<- struct{}
 			flowWake = backend.TCPFlowWake()
 		}
 		var tcWake <-chan struct{}
-		if tcJob.continuation == nil {
+		if tcJob.channel() == nil {
 			tcWake = s.inbound.tcAssignmentWake
 		}
 		sweepRequested := false
@@ -114,13 +115,13 @@ func (s *sharedRewrite) runFlowJanitor(ctx context.Context, done chan<- struct{}
 			tcMaintenancePending = true
 			// Kernel-only allocations do not appear in KnownFlowUsage and may
 			// never produce a userspace wake. Keep a bounded orphan watchdog.
-			sweepRequested = flowJob.continuation == nil
-		case <-tcJob.continuation:
-			tcJob.continuation = nil
+			sweepRequested = flowJob.channel() == nil
+		case <-tcJob.channel():
+			tcJob.acknowledge()
 			tcMaintenancePending = true
 		case <-releaseTimerChannel:
-		case <-flowJob.continuation:
-			flowJob.continuation = nil
+		case <-flowJob.channel():
+			flowJob.acknowledge()
 			sweepRequested = true
 		}
 		if tcMaintenancePending {
@@ -212,15 +213,18 @@ func updateSharedFlowWakeState(pressure, knownPressure, scanInProgress bool, usa
 
 func flowUsagePressure(active bool, usage ECommon.MapUsage) bool {
 	if active {
-		return mapUsageAbovePercent(usage, sharedFlowPressureExitPercent)
+		return ebpfRuntime.MapUsageAbovePercent(usage, sharedFlowPressureExitPercent)
 	}
-	return mapUsageAtLeastPercent(usage, sharedFlowPressureEnterPercent)
+	return ebpfRuntime.MapUsageAtLeastPercent(usage, sharedFlowPressureEnterPercent)
 }
 
 func updateSharedFlowPressure(active bool, belowExitRounds uint32, usage ECommon.MapUsage) (bool, uint32, bool, bool) {
-	return updateMapPressure(active, belowExitRounds, usage, mapPressureHysteresis{
-		enterPercent: sharedFlowPressureEnterPercent,
-		exitPercent:  sharedFlowPressureExitPercent,
-		exitRounds:   sharedFlowPressureExitRounds,
-	})
+	return updateMapPressure(
+		active,
+		belowExitRounds,
+		usage,
+		sharedFlowPressureEnterPercent,
+		sharedFlowPressureExitPercent,
+		sharedFlowPressureExitRounds,
+	)
 }
