@@ -142,6 +142,35 @@ func (m *selfBypassTestNetworkManager) EBPFSelfBypass() *commonEBPF.SelfBypass {
 	return m.tracker
 }
 
+func (m *selfBypassTestNetworkManager) EBPFSelfBypassRegistry() EBPFSelfBypassRegistry {
+	return selfBypassTestRegistry{tracker: m.tracker}
+}
+
+type selfBypassTestRegistry struct {
+	tracker *commonEBPF.SelfBypass
+}
+
+func (r selfBypassTestRegistry) NeedsUserspaceRegistration() bool {
+	return r.tracker.NeedsUserspaceRegistration()
+}
+
+func (r selfBypassTestRegistry) NeedsUserspaceUnregister() bool {
+	return r.tracker.NeedsUserspaceUnregister()
+}
+
+func (r selfBypassTestRegistry) RegisterEBPFSocket(rawConn syscall.RawConn) (uint64, bool, error) {
+	registration, err := r.tracker.RegisterSocket(rawConn)
+	return registration.Cookie, registration.Active(), err
+}
+
+func (r selfBypassTestRegistry) EBPFSocketCookie(rawConn syscall.RawConn) (uint64, error) {
+	return r.tracker.SocketCookie(rawConn)
+}
+
+func (r selfBypassTestRegistry) UnregisterEBPFSocket(cookie uint64) error {
+	return r.tracker.UnregisterSocket(commonEBPF.SocketRegistration{Cookie: cookie})
+}
+
 func (*selfBypassTestNetworkManager) InterfaceFinder() control.InterfaceFinder {
 	return nil
 }

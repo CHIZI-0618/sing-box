@@ -5,10 +5,45 @@ package route
 import (
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
+	"github.com/sagernet/sing-box/common/dialer"
 	E "github.com/sagernet/sing/common/exceptions"
 )
+
+type ebpfSelfBypassRegistry struct {
+	tracker *commonEBPF.SelfBypass
+}
+
+func (r ebpfSelfBypassRegistry) NeedsUserspaceRegistration() bool {
+	return r.tracker.NeedsUserspaceRegistration()
+}
+
+func (r ebpfSelfBypassRegistry) NeedsUserspaceUnregister() bool {
+	return r.tracker.NeedsUserspaceUnregister()
+}
+
+func (r ebpfSelfBypassRegistry) RegisterEBPFSocket(rawConn syscall.RawConn) (uint64, bool, error) {
+	registration, err := r.tracker.RegisterSocket(rawConn)
+	return registration.Cookie, registration.Active(), err
+}
+
+func (r ebpfSelfBypassRegistry) EBPFSocketCookie(rawConn syscall.RawConn) (uint64, error) {
+	return r.tracker.SocketCookie(rawConn)
+}
+
+func (r ebpfSelfBypassRegistry) UnregisterEBPFSocket(cookie uint64) error {
+	return r.tracker.UnregisterSocket(commonEBPF.SocketRegistration{Cookie: cookie})
+}
+
+func (r *NetworkManager) EBPFSelfBypassRegistry() dialer.EBPFSelfBypassRegistry {
+	tracker := r.ebpfSelfBypass.tracker.Load()
+	if tracker == nil {
+		return nil
+	}
+	return ebpfSelfBypassRegistry{tracker: tracker}
+}
 
 type ebpfSelfBypassState struct {
 	// access serializes the hand-over between the inbound claiming the

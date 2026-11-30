@@ -12,6 +12,7 @@ import (
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/common/process"
 	"github.com/sagernet/sing-box/log"
@@ -356,12 +357,7 @@ func (i *Inbound) newTCUDPReplySocket(source netip.AddrPort) (*net.UDPConn, func
 		// must mirror ebpf.udp_fragment explicitly.
 		fragmentControl,
 	)}
-	var selfBypass *commonEBPF.SelfBypass
-	if provider, loaded := i.networkManager.(interface {
-		EBPFSelfBypass() *commonEBPF.SelfBypass
-	}); loaded {
-		selfBypass = provider.EBPFSelfBypass()
-	}
+	selfBypass := dialer.EBPFSelfBypassRegistryFrom(i.networkManager)
 	listenConfig.Control = control.Append(listenConfig.Control, func(_ string, _ string, rawConn syscall.RawConn) error {
 		err := control.Raw(rawConn, func(fd uintptr) error {
 			if err := unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1); err != nil {
@@ -403,13 +399,13 @@ func (i *Inbound) newTCUDPReplySocket(source netip.AddrPort) (*net.UDPConn, func
 			_ = packetConnection.Close()
 			return nil, nil, rawErr
 		}
-		registration, registerErr := selfBypass.RegisterSocket(rawConn)
+		cookie, active, registerErr := selfBypass.RegisterEBPFSocket(rawConn)
 		if registerErr != nil {
 			_ = packetConnection.Close()
 			return nil, nil, E.Cause(registerErr, "register TC eBPF UDP reply socket")
 		}
-		cleanup = func() {
-			_ = selfBypass.UnregisterSocket(registration)
+		if active {
+			cleanup = func() { _ = selfBypass.UnregisterEBPFSocket(cookie) }
 		}
 	}
 	return udpConnection, cleanup, nil
