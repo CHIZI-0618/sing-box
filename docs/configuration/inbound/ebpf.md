@@ -409,6 +409,12 @@ The diagnostics response carries a response-level `schemaVersion`, including
 when no eBPF inbound is running. Clients should use that value to version the
 whole response.
 
+Runtime diagnostics distinguish `currentIssue` from historical warnings and
+report sampled assignment/return-route peaks without extra scans. Deep map
+inspection includes allocation mode, occupancy applicability, and shared
+socket metadata categories. Self-bypass fallback attempts explain selection;
+only the effective backend fields describe the active path.
+
 See [eBPF troubleshooting](/manual/misc/ebpf-troubleshooting/) for commands and
 counter interpretation.
 

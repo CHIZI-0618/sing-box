@@ -358,6 +358,10 @@ cookie 回退也有独立诊断计数。实现不使用 `SO_MARK`，避免与
 Android `netd`、策略路由和防火墙 mark
 冲突；当 cgroup hook 不可用时，会回退到用户空间 socket-cookie map。
 
+运行态诊断区分 `currentIssue` 与历史警告，并复用已有扫描报告 assignment 和回程路由
+的采样峰值。深度 map 检查包含内存分配方式、占用统计适用性及共享 socket metadata
+分类。自绕过回退记录说明候选路径的选择过程，实际生效路径仍以 backend 字段为准。
+
 诊断响应在顶层携带 `schemaVersion`，即使当前没有运行中的 eBPF 入站也会返回。客户端
 应以该字段作为整份响应的版本。
 

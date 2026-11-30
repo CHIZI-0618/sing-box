@@ -157,6 +157,32 @@ not zero; the last complete count is historical until another full scan.
 is not runtime saturation. Return publication failures, conflicting owners
 and missing routes have separate counters; compare deltas, not lifetime totals.
 
+`currentIssue` reports an outstanding runtime condition. `lastError` and
+`lastErrorAt` retain the most recent warning after recovery and do not prove
+that the condition is still active. The dashboard displays these as history.
+Changing between lightweight and deep collection is not a recovery event.
+
+`tcAssignmentSampledPeak` and `tcReturnSampledPeak` are lifetime maxima of
+known occupancy samples from existing maintenance scans. They do not add a
+scan and may miss brief peaks. They are not continuous high-water marks.
+
+Map `allocationMode` separates dynamic allocation from preallocated capacity;
+it is not a byte-accurate memory estimate. `occupancyReason` explains why a
+count is unavailable or inapplicable. In particular, `SK_STORAGE` entries
+follow socket lifetime and cannot be enumerated; this does not indicate a
+full map. Shared socket metadata includes an `entryBreakdown` for self-bypass,
+policy and combined flags, collected only during deep inspection. Concurrent
+entry removal can make the breakdown smaller than the observed key count.
+
+TC return lookup failures are classified as flow missing, network-generation
+mismatch, fragment missing, or fragment expired. The aggregate counter is the
+sum of those classes. Generation mismatches can accompany a handover; compare
+deltas and network generation before treating them as a persistent failure.
+Process-owner and policy-metadata update failures are separate admission
+signals. Self-bypass fallback attempts explain rejected candidates, not a
+failure of the effective path. Counter rates in the dashboard use the elapsed
+time between observations and do not represent the fraction of packets lost.
+
 The top-level state is an operational summary:
 
 | State | Meaning | Action |
@@ -222,7 +248,7 @@ interpreting a single large number:
   covered by a bounded recovery sweep; neither alone means that the BPF
   assignment map is missing;
 - map occupancy is collected only on an explicit diagnostic request. A map with
-  `pressure: not_applicable` has a fixed layout that is not safely iterable;
+  `pressure: not_applicable` has no meaningful enumerable occupancy;
   `category: configured_policy` identifies a policy-sized map whose capacity
   comes from the compiled policy; `pressure: configured` is retained as the
   corresponding neutral result. `occupancy_mode` describes how the count was

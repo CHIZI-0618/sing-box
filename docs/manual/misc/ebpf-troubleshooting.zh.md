@@ -167,6 +167,24 @@ health check/reconcile 时间以及网络代数。它们来自运行中的资源
 `tc_routing_slot` 用于区分实例持有的 TC attachment 与策略路由分配。它们只用于诊断，
 不是稳定的配置值，重启后可能被重新分配。
 
+`currentIssue` 表示尚未解决的运行态问题。`lastError` 和 `lastErrorAt` 会在恢复后保留
+最近一次警告，不代表故障仍在持续；dashboard 将其作为历史信息展示。切换轻量与深度
+采集不会产生恢复事件。
+
+`tcAssignmentSampledPeak` 和 `tcReturnSampledPeak` 是已有维护扫描中有效占用采样的
+生命周期最大值，不会增加扫描，也可能遗漏瞬时峰值，不能视为连续记录的真实峰值。
+
+map 的 `allocationMode` 区分动态分配与预分配容量，不是精确的内存字节估算。
+`occupancyReason` 说明无法统计或不适用的原因。`SK_STORAGE` 条目随 socket 释放，
+无法枚举条目数，不表示满表。共享 socket metadata 的 `entryBreakdown` 在深度检查时
+区分 self-bypass、策略及组合标志；并发删除条目可能导致分类计数小于已观察到的键数量。
+
+TC 回程查询失败分为 flow 缺失、网络 generation 不匹配、分片缺失和分片过期，
+汇总计数为四者之和。网络切换时可能出现 generation 不匹配，应结合计数增量与网络
+代数判断是否持续异常。进程 owner 和策略 metadata 写入失败是独立的准入信号。
+自绕过回退记录解释候选路径为何被拒绝，不代表最终选中的路径失效。dashboard 的
+计数速率按两次观察的时间间隔计算，不是丢包比例。
+
 计数器通常在当前进程或缓存生命周期内累计。应在一个小规模受控测试前后各取快照，
 不要脱离时间窗口解释单个大数值：
 
@@ -180,8 +198,8 @@ health check/reconcile 时间以及网络代数。它们来自运行中的资源
   拒绝了 release 事件；`cgroup_recovery_queue_overflows` 表示 sing-box 已从内核读到
   事件，但有界用户空间调度队列已满。两者都有有界 recovery sweep 兜底，单独出现均不
   代表 BPF assignment map 缺项；
-- map occupancy 只在显式请求诊断时采集。map 的 `pressure: not_applicable` 表示其布局固定，
-  不能安全遍历；`category: configured_policy` 表示容量来自已编译的策略，填满是预期状态，
+- map occupancy 只在显式请求诊断时采集。map 的 `pressure: not_applicable` 表示没有可用的
+  可枚举占用概念；`category: configured_policy` 表示容量来自已编译的策略，填满是预期状态，
   `pressure: configured` 只是对应的中性结果；`occupancy_mode` 表示占用统计方式，
   `eviction_mode` 与 `admission_critical` 表示条目能否被回收以及满表是否会拒绝新流量。
   `pressure: managed` 表示 LRU 缓存接近满容量可以是正常状态，不构成准入压力；
