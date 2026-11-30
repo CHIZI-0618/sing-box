@@ -6,15 +6,13 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
-
-	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 )
 
 // EBPFAttachmentDiagnostics describes one place this inbound is actually
 // intercepting traffic right now: either a TC attachment on a network
 // interface, or (Mechanism == "cgroup") the cgroup local data plane, which
 // has no per-interface attachment of its own.
-type EBPFAttachmentDiagnostics = commonEBPF.AttachmentInfo
+type EBPFAttachmentDiagnostics = adapter.EBPFAttachmentDiagnostics
 
 type ebpfAttachmentLogSummary struct {
 	Interface string `json:"interface"`
@@ -51,53 +49,23 @@ const (
 
 // BypassRuleSetBackendState is one backend's own confirmed position in a
 // path-scoped bypass_rule_set policy version sequence.
-type BypassRuleSetBackendState struct {
-	Version uint64 `json:"version"`
-	Known   bool   `json:"known"`
-}
+type BypassRuleSetBackendState = adapter.EBPFBypassRuleSetBackendState
 
-type scopedBypassRuleSetDiagnostics struct {
-	Consistent            bool
-	Pending               bool
-	PolicyVersion         uint64
-	ExpectedPolicyVersion uint64
-	RetryCount            uint64
-	BackendState          map[string]BypassRuleSetBackendState
-}
+type scopedBypassRuleSetDiagnostics = adapter.EBPFBypassRuleSetDiagnostics
 
 // EBPFPolicyEpochDiagnostics makes the two independently updated policy
 // scopes explicit. A single scalar generation would be misleading because a
 // local update can succeed while a shared update is still pending.
-type EBPFPolicyEpochDiagnostics struct {
-	LocalConfirmed  uint64 `json:"local_confirmed"`
-	LocalExpected   uint64 `json:"local_expected"`
-	SharedConfirmed uint64 `json:"shared_confirmed"`
-	SharedExpected  uint64 `json:"shared_expected"`
-	Converged       bool   `json:"converged"`
-}
+type EBPFPolicyEpochDiagnostics = adapter.EBPFPolicyEpochDiagnostics
 
 // UDPNATDiagnostics reports event-driven userspace UDP NAT state. Cache
 // insertion and capacity-eviction totals come from sing/freelru's existing
 // metrics and therefore restart when the cache is purged (for example after a
 // network change). The remaining counters are touched only on drops or
 // socket-release events, so collecting them adds no packet-path polling.
-type UDPNATDiagnostics struct {
-	ActiveSessions                 int    `json:"active_sessions"`
-	CreatedSessions                uint64 `json:"created_sessions"`
-	CapacityEvictions              uint64 `json:"capacity_evictions"`
-	QueueDrops                     uint64 `json:"queue_drops"`
-	SocketReleaseEvents            uint64 `json:"socket_release_events"`
-	SocketReleaseMatched           uint64 `json:"socket_release_matched"`
-	PendingReleaseCapacityRejected uint64 `json:"pending_release_capacity_rejected"`
-	RedirectAdmissionFailures      uint64 `json:"redirect_admission_failures,omitempty"`
-	UDPTokenAdmissionFailures      uint64 `json:"udp_token_admission_failures,omitempty"`
-	UDPTokenReverseFailures        uint64 `json:"udp_token_reverse_failures,omitempty"`
-	UDPPeerAdmissionFailures       uint64 `json:"udp_peer_admission_failures,omitempty"`
-	TCPPeerAdmissionFailures       uint64 `json:"tcp_peer_admission_failures,omitempty"`
-	UDPRecoveryAdmissionFailures   uint64 `json:"udp_recovery_admission_failures,omitempty"`
-}
+type UDPNATDiagnostics = adapter.EBPFUDPNATDiagnostics
 
-func (d *UDPNATDiagnostics) add(other UDPNATDiagnostics) {
+func addUDPNATDiagnostics(d *UDPNATDiagnostics, other UDPNATDiagnostics) {
 	d.ActiveSessions += other.ActiveSessions
 	d.CreatedSessions += other.CreatedSessions
 	d.CapacityEvictions += other.CapacityEvictions
@@ -212,7 +180,7 @@ type EBPFDiagnostics struct {
 	WaitingRoles                  []string   `json:"waiting_roles,omitempty"`
 	WaitingInterfaces             []string   `json:"waiting_interfaces,omitempty"`
 
-	LocalSelfBypassFallbackAttempts []commonEBPF.SelfBypassFallbackAttempt `json:"local_self_bypass_fallback_attempts,omitempty"`
+	LocalSelfBypassFallbackAttempts []adapter.EBPFSelfBypassFallbackAttempt `json:"local_self_bypass_fallback_attempts,omitempty"`
 
 	Attachments []EBPFAttachmentDiagnostics `json:"attachments,omitempty"`
 
@@ -265,9 +233,9 @@ type EBPFDiagnostics struct {
 	// since only the local/TC table was ever counted. This counts distinct
 	// clients, not the number of destination bindings or flows any one
 	// client may have open (a single client can hold several of those).
-	UDPSessionCount int                        `json:"udp_session_count"`
-	UDPNAT          UDPNATDiagnostics          `json:"udp_nat"`
-	UDPReplySockets udpReplySocketPoolSnapshot `json:"udp_reply_sockets"`
+	UDPSessionCount int                                   `json:"udp_session_count"`
+	UDPNAT          UDPNATDiagnostics                     `json:"udp_nat"`
+	UDPReplySockets adapter.EBPFUDPReplySocketDiagnostics `json:"udp_reply_sockets"`
 
 	Counters EBPFCounters `json:"counters"`
 }

@@ -76,7 +76,15 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 			diagnostics.LocalSelfBypassAttachment = selfBypass.AttachmentBackend
 			diagnostics.LocalSelfBypassReclaim = selfBypass.ReclaimBackend
 			diagnostics.LocalSelfBypassFallbackReason = selfBypass.FallbackReason
-			diagnostics.LocalSelfBypassFallbackAttempts = selfBypass.FallbackAttempts
+			diagnostics.LocalSelfBypassFallbackAttempts = make([]adapter.EBPFSelfBypassFallbackAttempt, 0, len(selfBypass.FallbackAttempts))
+			for _, attempt := range selfBypass.FallbackAttempts {
+				diagnostics.LocalSelfBypassFallbackAttempts = append(diagnostics.LocalSelfBypassFallbackAttempts, adapter.EBPFSelfBypassFallbackAttempt{
+					Candidate: attempt.Candidate,
+					Stage:     attempt.Stage,
+					Reason:    attempt.Reason,
+					Detail:    attempt.Detail,
+				})
+			}
 			diagnostics.LocalSelfBypassReclaimAttempts = selfBypass.ReclaimAttempts
 			diagnostics.LocalSelfBypassReclaimedSockets = selfBypass.ReclaimedSockets
 			diagnostics.LocalSelfBypassReclaimFailures = selfBypass.ReclaimFailures
@@ -111,7 +119,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 
 	tcDataPlane := runtime.tcDataPlane
 	if tcDataPlane != nil {
-		diagnostics.Attachments = append(diagnostics.Attachments, tcDataPlane.AttachmentDiagnostics()...)
+		diagnostics.Attachments = appendAttachmentDiagnostics(diagnostics.Attachments, tcDataPlane.AttachmentDiagnostics())
 		tc := tcDataPlane.TCDiagnostics()
 		diagnostics.TCListenerLookupMode = tc.ListenerLookupMode
 		diagnostics.TCAttachmentMode = tc.AttachmentMode
@@ -137,7 +145,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	}
 	if shared := runtime.sharedRewrite; shared != nil {
 		if sharedDataPlane := shared.dataPlaneInstance(); sharedDataPlane != nil {
-			diagnostics.Attachments = append(diagnostics.Attachments, sharedDataPlane.AttachmentDiagnostics()...)
+			diagnostics.Attachments = appendAttachmentDiagnostics(diagnostics.Attachments, sharedDataPlane.AttachmentDiagnostics())
 		}
 	}
 	if i.localCgroupEnabled() {
@@ -309,10 +317,10 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	i.bypassRuleSetAccess.Unlock()
 
 	diagnostics.UDPSessionCount = i.udpClientTable.count()
-	diagnostics.UDPNAT.add(i.udpNat.diagnostics())
+	addUDPNATDiagnostics(&diagnostics.UDPNAT, i.udpNat.diagnostics())
 	if shared := runtime.sharedRewrite; shared != nil {
 		diagnostics.UDPSessionCount += shared.sharedUDPClientTable.count()
-		diagnostics.UDPNAT.add(shared.udpNat.diagnostics())
+		addUDPNATDiagnostics(&diagnostics.UDPNAT, shared.udpNat.diagnostics())
 	}
 	if backend := runtime.cgroupBackend; backend != nil {
 		var sampleError error
@@ -417,6 +425,21 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	diagnostics.State = deriveDiagnosticsState(diagnostics)
 	diagnostics.CurrentIssue = deriveCurrentIssue(diagnostics)
 	return diagnostics
+}
+
+func appendAttachmentDiagnostics(target []EBPFAttachmentDiagnostics, attachments []commonEBPF.AttachmentInfo) []EBPFAttachmentDiagnostics {
+	for _, attachment := range attachments {
+		target = append(target, EBPFAttachmentDiagnostics{
+			InterfaceName:  attachment.InterfaceName,
+			InterfaceIndex: attachment.InterfaceIndex,
+			Role:           attachment.Role,
+			Framing:        attachment.Framing,
+			Mechanism:      attachment.Mechanism,
+			ICMPEchoReply:  attachment.ICMPEchoReply,
+			Slot:           attachment.Slot,
+		})
+	}
+	return target
 }
 
 type counterSourceIdentity struct {

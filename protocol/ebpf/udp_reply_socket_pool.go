@@ -11,6 +11,7 @@ import (
 	"time"
 
 	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing/common/bufio"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -34,13 +35,6 @@ type udpReplySocketPool struct {
 	pool        *ebpfRuntime.DeadlinePool[netip.AddrPort, *udpReplySocketEntry]
 	capacity    int64
 	idleTimeout time.Duration
-}
-
-type udpReplySocketPoolSnapshot struct {
-	Count            int64 `json:"count"`
-	Peak             int64 `json:"peak"`
-	Evicted          int64 `json:"evicted"`
-	CapacityRejected int64 `json:"capacity_rejected"`
 }
 
 func (p *udpReplySocketPool) initialize() {
@@ -94,10 +88,10 @@ func (p *udpReplySocketPool) get(
 	return lease.Value(), lease.Release, nil
 }
 
-func (p *udpReplySocketPool) snapshot() udpReplySocketPoolSnapshot {
+func (p *udpReplySocketPool) snapshot() adapter.EBPFUDPReplySocketDiagnostics {
 	p.initialize()
 	snapshot := p.pool.Snapshot()
-	return udpReplySocketPoolSnapshot{
+	return adapter.EBPFUDPReplySocketDiagnostics{
 		Count:            snapshot.Count,
 		Peak:             snapshot.Peak,
 		Evicted:          snapshot.Evicted,

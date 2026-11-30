@@ -64,10 +64,10 @@ type EBPFMapEntryCount struct {
 }
 
 type EBPFSelfBypassFallbackAttempt struct {
-	Candidate string
-	Stage     string
-	Reason    string
-	Detail    string
+	Candidate string `json:"candidate"`
+	Stage     string `json:"stage"`
+	Reason    string `json:"reason"`
+	Detail    string `json:"detail,omitempty"`
 }
 
 type EBPFRuntimeDiagnostics struct {
@@ -192,11 +192,11 @@ type EBPFCounterSample struct {
 // known to be applied by every backend in that scope; Expected is the most
 // recent generation an update attempted to converge to.
 type EBPFPolicyEpochDiagnostics struct {
-	LocalConfirmed  uint64
-	LocalExpected   uint64
-	SharedConfirmed uint64
-	SharedExpected  uint64
-	Converged       bool
+	LocalConfirmed  uint64 `json:"local_confirmed"`
+	LocalExpected   uint64 `json:"local_expected"`
+	SharedConfirmed uint64 `json:"shared_confirmed"`
+	SharedExpected  uint64 `json:"shared_expected"`
+	Converged       bool   `json:"converged"`
 }
 
 type EBPFBypassRuleSetDiagnostics struct {
@@ -209,68 +209,68 @@ type EBPFBypassRuleSetDiagnostics struct {
 }
 
 type EBPFUDPNATDiagnostics struct {
-	ActiveSessions                 int
-	CreatedSessions                uint64
-	CapacityEvictions              uint64
-	QueueDrops                     uint64
-	SocketReleaseEvents            uint64
-	SocketReleaseMatched           uint64
-	PendingReleaseCapacityRejected uint64
-	RedirectAdmissionFailures      uint64
-	UDPTokenAdmissionFailures      uint64
-	UDPTokenReverseFailures        uint64
-	UDPPeerAdmissionFailures       uint64
-	TCPPeerAdmissionFailures       uint64
-	UDPRecoveryAdmissionFailures   uint64
+	ActiveSessions                 int    `json:"active_sessions"`
+	CreatedSessions                uint64 `json:"created_sessions"`
+	CapacityEvictions              uint64 `json:"capacity_evictions"`
+	QueueDrops                     uint64 `json:"queue_drops"`
+	SocketReleaseEvents            uint64 `json:"socket_release_events"`
+	SocketReleaseMatched           uint64 `json:"socket_release_matched"`
+	PendingReleaseCapacityRejected uint64 `json:"pending_release_capacity_rejected"`
+	RedirectAdmissionFailures      uint64 `json:"redirect_admission_failures,omitempty"`
+	UDPTokenAdmissionFailures      uint64 `json:"udp_token_admission_failures,omitempty"`
+	UDPTokenReverseFailures        uint64 `json:"udp_token_reverse_failures,omitempty"`
+	UDPPeerAdmissionFailures       uint64 `json:"udp_peer_admission_failures,omitempty"`
+	TCPPeerAdmissionFailures       uint64 `json:"tcp_peer_admission_failures,omitempty"`
+	UDPRecoveryAdmissionFailures   uint64 `json:"udp_recovery_admission_failures,omitempty"`
 }
 
 type EBPFAttachmentDiagnostics struct {
-	InterfaceName  string
-	InterfaceIndex int
-	Role           string
-	Framing        string
-	Mechanism      string
-	ICMPEchoReply  bool
-	Slot           int
+	InterfaceName  string `json:"interface_name"`
+	InterfaceIndex int    `json:"interface_index,omitempty"`
+	Role           string `json:"role"`
+	Framing        string `json:"framing"`
+	Mechanism      string `json:"mechanism"`
+	ICMPEchoReply  bool   `json:"icmp_echo_reply"`
+	Slot           int    `json:"slot"`
 }
 
 type EBPFBypassRuleSetBackendState struct {
-	Version uint64
-	Known   bool
+	Version uint64 `json:"version"`
+	Known   bool   `json:"known"`
 }
 
 type EBPFUDPReplySocketDiagnostics struct {
-	Count            int64
-	Peak             int64
-	Evicted          int64
-	CapacityRejected int64
+	Count            int64 `json:"count"`
+	Peak             int64 `json:"peak"`
+	Evicted          int64 `json:"evicted"`
+	CapacityRejected int64 `json:"capacity_rejected"`
 }
 
 type EBPFCounters struct {
-	AssignmentLookupFailures      uint64
-	TCSocketLookupFailures        uint64
-	TCSKAssignFailures            uint64
-	TCAssignmentUpdateFailures    uint64
-	TCReturnUpdateFailures        uint64
-	TCReturnConflicts             uint64
-	TCReturnLookupFailures        uint64
-	TCReturnFlowMissing           uint64
-	TCReturnGenerationMismatch    uint64
-	TCReturnFragmentMissing       uint64
-	TCReturnFragmentExpired       uint64
-	ProcessOwnerUpdateFailures    uint64
-	ProcessMetadataUpdateFailures uint64
-	TCLocalFragmentPasses         uint64
-	TCSharedFragmentPasses        uint64
-	TokenReservationFailures      uint64
-	RewriteFailures               uint64
-	SharedIngressFragmentPasses   uint64
-	SharedEgressFragmentPasses    uint64
-	SharedReconcileFailures       uint64
-	RecoveryAttempts              uint64
-	RecoverySuccesses             uint64
-	RecoveryFailures              uint64
-	FakeIPICMPReplies             uint64
-	FakeIPICMPPassThrough         uint64
-	FakeIPICMPRewriteFailureDrops uint64
+	AssignmentLookupFailures      uint64 `json:"assignment_lookup_failures"`
+	TCSocketLookupFailures        uint64 `json:"tc_socket_lookup_failures"`
+	TCSKAssignFailures            uint64 `json:"tc_sk_assign_failures"`
+	TCAssignmentUpdateFailures    uint64 `json:"tc_assignment_update_failures"`
+	TCReturnUpdateFailures        uint64 `json:"tc_return_update_failures"`
+	TCReturnConflicts             uint64 `json:"tc_return_conflicts"`
+	TCReturnLookupFailures        uint64 `json:"tc_return_lookup_failures"`
+	TCReturnFlowMissing           uint64 `json:"tc_return_flow_missing"`
+	TCReturnGenerationMismatch    uint64 `json:"tc_return_generation_mismatch"`
+	TCReturnFragmentMissing       uint64 `json:"tc_return_fragment_missing"`
+	TCReturnFragmentExpired       uint64 `json:"tc_return_fragment_expired"`
+	ProcessOwnerUpdateFailures    uint64 `json:"process_owner_update_failures"`
+	ProcessMetadataUpdateFailures uint64 `json:"process_metadata_update_failures"`
+	TCLocalFragmentPasses         uint64 `json:"tc_local_fragment_passes"`
+	TCSharedFragmentPasses        uint64 `json:"tc_shared_fragment_passes"`
+	TokenReservationFailures      uint64 `json:"token_reservation_failures"`
+	RewriteFailures               uint64 `json:"rewrite_failures"`
+	SharedIngressFragmentPasses   uint64 `json:"shared_ingress_fragment_passes"`
+	SharedEgressFragmentPasses    uint64 `json:"shared_egress_fragment_passes"`
+	SharedReconcileFailures       uint64 `json:"shared_reconcile_failures"`
+	RecoveryAttempts              uint64 `json:"recovery_attempts"`
+	RecoverySuccesses             uint64 `json:"recovery_successes"`
+	RecoveryFailures              uint64 `json:"recovery_failures"`
+	FakeIPICMPReplies             uint64 `json:"fakeip_icmp_replies"`
+	FakeIPICMPPassThrough         uint64 `json:"fakeip_icmp_pass_through"`
+	FakeIPICMPRewriteFailureDrops uint64 `json:"fakeip_icmp_rewrite_failure_drops"`
 }

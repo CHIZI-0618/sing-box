@@ -28,18 +28,6 @@ func (i *Inbound) EBPFDiagnostics() adapter.EBPFRuntimeDiagnostics {
 }
 
 func diagnosticsForAPI(diagnostics EBPFDiagnostics) adapter.EBPFRuntimeDiagnostics {
-	attachments := make([]adapter.EBPFAttachmentDiagnostics, 0, len(diagnostics.Attachments))
-	for _, attachment := range diagnostics.Attachments {
-		attachments = append(attachments, adapter.EBPFAttachmentDiagnostics{
-			InterfaceName:  attachment.InterfaceName,
-			InterfaceIndex: attachment.InterfaceIndex,
-			Role:           attachment.Role,
-			Framing:        attachment.Framing,
-			Mechanism:      attachment.Mechanism,
-			ICMPEchoReply:  attachment.ICMPEchoReply,
-			Slot:           attachment.Slot,
-		})
-	}
 	result := adapter.EBPFRuntimeDiagnostics{
 		InstanceID:                      diagnostics.InstanceID,
 		CounterSamples:                  diagnostics.CounterSamples,
@@ -122,7 +110,7 @@ func diagnosticsForAPI(diagnostics EBPFDiagnostics) adapter.EBPFRuntimeDiagnosti
 		CgroupRecoveryQueueOverflowAt:   diagnostics.CgroupRecoveryQueueOverflowAt,
 		WaitingRoles:                    append([]string(nil), diagnostics.WaitingRoles...),
 		WaitingInterfaces:               append([]string(nil), diagnostics.WaitingInterfaces...),
-		Attachments:                     attachments,
+		Attachments:                     append([]adapter.EBPFAttachmentDiagnostics(nil), diagnostics.Attachments...),
 		LastError:                       diagnostics.LastError,
 		CurrentIssue:                    diagnostics.CurrentIssue,
 		LastErrorAt:                     diagnostics.LastErrorAt,
@@ -130,95 +118,26 @@ func diagnosticsForAPI(diagnostics EBPFDiagnostics) adapter.EBPFRuntimeDiagnosti
 		RecoveryPending:                 diagnostics.RecoveryPending,
 		RecoveryUnrecoverable:           diagnostics.RecoveryUnrecoverable,
 		NextRetryAt:                     diagnostics.NextRetryAt,
-		LocalBypassRuleSet: adapter.EBPFBypassRuleSetDiagnostics{
-			Consistent:            diagnostics.LocalBypassRuleSet.Consistent,
-			Pending:               diagnostics.LocalBypassRuleSet.Pending,
-			PolicyVersion:         diagnostics.LocalBypassRuleSet.PolicyVersion,
-			ExpectedPolicyVersion: diagnostics.LocalBypassRuleSet.ExpectedPolicyVersion,
-			RetryCount:            diagnostics.LocalBypassRuleSet.RetryCount,
-			BackendState:          convertBypassRuleSetBackendState(diagnostics.LocalBypassRuleSet.BackendState),
-		},
-		SharedBypassRuleSet: adapter.EBPFBypassRuleSetDiagnostics{
-			Consistent:            diagnostics.SharedBypassRuleSet.Consistent,
-			Pending:               diagnostics.SharedBypassRuleSet.Pending,
-			PolicyVersion:         diagnostics.SharedBypassRuleSet.PolicyVersion,
-			ExpectedPolicyVersion: diagnostics.SharedBypassRuleSet.ExpectedPolicyVersion,
-			RetryCount:            diagnostics.SharedBypassRuleSet.RetryCount,
-			BackendState:          convertBypassRuleSetBackendState(diagnostics.SharedBypassRuleSet.BackendState),
-		},
-		PolicyEpoch: adapter.EBPFPolicyEpochDiagnostics{
-			LocalConfirmed:  diagnostics.PolicyEpoch.LocalConfirmed,
-			LocalExpected:   diagnostics.PolicyEpoch.LocalExpected,
-			SharedConfirmed: diagnostics.PolicyEpoch.SharedConfirmed,
-			SharedExpected:  diagnostics.PolicyEpoch.SharedExpected,
-			Converged:       diagnostics.PolicyEpoch.Converged,
-		},
-		UDPSessionCount: diagnostics.UDPSessionCount,
-		UDPNAT: adapter.EBPFUDPNATDiagnostics{
-			ActiveSessions:                 diagnostics.UDPNAT.ActiveSessions,
-			CreatedSessions:                diagnostics.UDPNAT.CreatedSessions,
-			CapacityEvictions:              diagnostics.UDPNAT.CapacityEvictions,
-			QueueDrops:                     diagnostics.UDPNAT.QueueDrops,
-			SocketReleaseEvents:            diagnostics.UDPNAT.SocketReleaseEvents,
-			SocketReleaseMatched:           diagnostics.UDPNAT.SocketReleaseMatched,
-			PendingReleaseCapacityRejected: diagnostics.UDPNAT.PendingReleaseCapacityRejected,
-			RedirectAdmissionFailures:      diagnostics.UDPNAT.RedirectAdmissionFailures,
-			UDPTokenAdmissionFailures:      diagnostics.UDPNAT.UDPTokenAdmissionFailures,
-			UDPTokenReverseFailures:        diagnostics.UDPNAT.UDPTokenReverseFailures,
-			UDPPeerAdmissionFailures:       diagnostics.UDPNAT.UDPPeerAdmissionFailures,
-			TCPPeerAdmissionFailures:       diagnostics.UDPNAT.TCPPeerAdmissionFailures,
-			UDPRecoveryAdmissionFailures:   diagnostics.UDPNAT.UDPRecoveryAdmissionFailures,
-		},
-		UDPReplySockets: adapter.EBPFUDPReplySocketDiagnostics{
-			Count:            diagnostics.UDPReplySockets.Count,
-			Peak:             diagnostics.UDPReplySockets.Peak,
-			Evicted:          diagnostics.UDPReplySockets.Evicted,
-			CapacityRejected: diagnostics.UDPReplySockets.CapacityRejected,
-		},
-		Counters: adapter.EBPFCounters{
-			AssignmentLookupFailures:      diagnostics.Counters.AssignmentLookupFailures,
-			TCSocketLookupFailures:        diagnostics.Counters.TCSocketLookupFailures,
-			TCSKAssignFailures:            diagnostics.Counters.TCSKAssignFailures,
-			TCAssignmentUpdateFailures:    diagnostics.Counters.TCAssignmentUpdateFailures,
-			TCReturnUpdateFailures:        diagnostics.Counters.TCReturnUpdateFailures,
-			TCReturnConflicts:             diagnostics.Counters.TCReturnConflicts,
-			TCReturnLookupFailures:        diagnostics.Counters.TCReturnLookupFailures,
-			TCReturnFlowMissing:           diagnostics.Counters.TCReturnFlowMissing,
-			TCReturnGenerationMismatch:    diagnostics.Counters.TCReturnGenerationMismatch,
-			TCReturnFragmentMissing:       diagnostics.Counters.TCReturnFragmentMissing,
-			TCReturnFragmentExpired:       diagnostics.Counters.TCReturnFragmentExpired,
-			ProcessOwnerUpdateFailures:    diagnostics.Counters.ProcessOwnerUpdateFailures,
-			ProcessMetadataUpdateFailures: diagnostics.Counters.ProcessMetadataUpdateFailures,
-			TCLocalFragmentPasses:         diagnostics.Counters.TCLocalFragmentPasses,
-			TCSharedFragmentPasses:        diagnostics.Counters.TCSharedFragmentPasses,
-			TokenReservationFailures:      diagnostics.Counters.TokenReservationFailures,
-			RewriteFailures:               diagnostics.Counters.RewriteFailures,
-			SharedIngressFragmentPasses:   diagnostics.Counters.SharedIngressFragmentPasses,
-			SharedEgressFragmentPasses:    diagnostics.Counters.SharedEgressFragmentPasses,
-			SharedReconcileFailures:       diagnostics.Counters.SharedReconcileFailures,
-			RecoveryAttempts:              diagnostics.Counters.RecoveryAttempts,
-			RecoverySuccesses:             diagnostics.Counters.RecoverySuccesses,
-			RecoveryFailures:              diagnostics.Counters.RecoveryFailures,
-			FakeIPICMPReplies:             diagnostics.Counters.FakeIPICMPReplies,
-			FakeIPICMPPassThrough:         diagnostics.Counters.FakeIPICMPPassThrough,
-			FakeIPICMPRewriteFailureDrops: diagnostics.Counters.FakeIPICMPRewriteFailureDrops,
-		},
+		LocalBypassRuleSet:              cloneBypassRuleSetDiagnostics(diagnostics.LocalBypassRuleSet),
+		SharedBypassRuleSet:             cloneBypassRuleSetDiagnostics(diagnostics.SharedBypassRuleSet),
+		PolicyEpoch:                     diagnostics.PolicyEpoch,
+		UDPSessionCount:                 diagnostics.UDPSessionCount,
+		UDPNAT:                          diagnostics.UDPNAT,
+		UDPReplySockets:                 diagnostics.UDPReplySockets,
+		Counters:                        diagnostics.Counters,
 	}
 	result.LocalSelfBypassReclaimLastAt = diagnostics.LocalSelfBypassReclaimLastAt
-	for _, attempt := range diagnostics.LocalSelfBypassFallbackAttempts {
-		result.LocalSelfBypassFallbackAttempts = append(result.LocalSelfBypassFallbackAttempts, adapter.EBPFSelfBypassFallbackAttempt{
-			Candidate: attempt.Candidate, Stage: attempt.Stage, Reason: attempt.Reason, Detail: attempt.Detail,
-		})
-	}
+	result.LocalSelfBypassFallbackAttempts = append([]adapter.EBPFSelfBypassFallbackAttempt(nil), diagnostics.LocalSelfBypassFallbackAttempts...)
 	return result
 }
 
-func convertBypassRuleSetBackendState(states map[string]BypassRuleSetBackendState) map[string]adapter.EBPFBypassRuleSetBackendState {
-	converted := make(map[string]adapter.EBPFBypassRuleSetBackendState, len(states))
+func cloneBypassRuleSetDiagnostics(diagnostics adapter.EBPFBypassRuleSetDiagnostics) adapter.EBPFBypassRuleSetDiagnostics {
+	states := diagnostics.BackendState
+	diagnostics.BackendState = make(map[string]adapter.EBPFBypassRuleSetBackendState, len(states))
 	for name, state := range states {
-		converted[name] = adapter.EBPFBypassRuleSetBackendState{Version: state.Version, Known: state.Known}
+		diagnostics.BackendState[name] = state
 	}
-	return converted
+	return diagnostics
 }
 
 func (i *Inbound) EBPFKernelRuntime(ctx context.Context) adapter.EBPFKernelRuntimeDiagnostics {
