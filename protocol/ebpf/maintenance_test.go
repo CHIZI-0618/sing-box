@@ -100,4 +100,14 @@ func TestTCSweepReportsIndependentMapValidity(t *testing.T) {
 	if name, _ := i.tcAssignmentSweepFailureMap.Load().(string); name != "sb_tc_return" {
 		t.Fatalf("failure map = %q", name)
 	}
+	if i.tcAssignmentSampledPeak.Load() != 8 || i.tcReturnSampledPeak.Load() != 40 {
+		t.Fatal("failed scan changed the last known peak")
+	}
+	i.recordTCAssignmentSweep(commonEBPF.TCFlowSweepResult{
+		Usage: commonEBPF.MapUsage{Entries: 1, Capacity: 64}, UsageKnown: true,
+		ReturnUsage: commonEBPF.MapUsage{Entries: 2, Capacity: 64}, ReturnUsageKnown: true, Complete: true,
+	})
+	if i.tcAssignmentSampledPeak.Load() != 8 || i.tcReturnSampledPeak.Load() != 40 {
+		t.Fatal("lower occupancy erased lifetime sampled peaks")
+	}
 }

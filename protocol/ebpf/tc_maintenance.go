@@ -158,10 +158,16 @@ func (i *Inbound) recordTCAssignmentSweep(result commonEBPF.TCFlowSweepResult) {
 	i.tcAssignmentSweepFailureMap.Store(result.FailureMap)
 	if result.UsageKnown {
 		i.tcAssignmentSweepEntries.Store(uint64(result.Usage.Entries))
+		if entries := uint64(result.Usage.Entries); entries > i.tcAssignmentSampledPeak.Load() {
+			i.tcAssignmentSampledPeak.Store(entries)
+		}
 		i.tcAssignmentSweepCapacity.Store(uint64(result.Usage.Capacity))
 	}
 	if result.ReturnUsageKnown {
 		i.tcReturnSweepEntries.Store(uint64(result.ReturnUsage.Entries))
+		if entries := uint64(result.ReturnUsage.Entries); entries > i.tcReturnSampledPeak.Load() {
+			i.tcReturnSampledPeak.Store(entries)
+		}
 		i.tcReturnSweepCapacity.Store(uint64(result.ReturnUsage.Capacity))
 	}
 	i.tcAssignmentSweepScanned.Add(uint64(result.Scanned))

@@ -856,6 +856,21 @@ message EBPFMapDiagnostics {
 	string occupancyMode = 13;
 	string evictionMode = 14;
 	bool admissionCritical = 15;
+  string allocationMode = 16;
+  string occupancyReason = 17;
+  repeated EBPFMapEntryCount entryBreakdown = 18;
+}
+
+message EBPFMapEntryCount {
+  string kind = 1;
+  uint32 entries = 2;
+}
+
+message EBPFSelfBypassFallbackAttempt {
+  string candidate = 1;
+  string stage = 2;
+  string reason = 3;
+  string detail = 4;
 }
 
 message EBPFInboundDiagnostics {
@@ -954,6 +969,10 @@ message EBPFInboundDiagnostics {
   uint64 localSelfBypassStorageFailures = 102;
   uint64 localSelfBypassCookieFallbacks = 103;
   uint64 cgroupRecoveryRingbufDrops = 104;
+  string currentIssue = 105;
+  uint64 tcAssignmentSampledPeak = 106;
+  uint64 tcReturnSampledPeak = 107;
+  repeated EBPFSelfBypassFallbackAttempt localSelfBypassFallbackAttempts = 108;
 }
 
 message EBPFAttachmentDiagnostics {
@@ -1009,6 +1028,12 @@ message EBPFCounters {
   uint64 tcReturnUpdateFailures = 20;
   uint64 tcReturnConflicts = 21;
   uint64 tcReturnLookupFailures = 22;
+  uint64 tcReturnFlowMissing = 23;
+  uint64 tcReturnGenerationMismatch = 24;
+  uint64 tcReturnFragmentMissing = 25;
+  uint64 tcReturnFragmentExpired = 26;
+  uint64 processOwnerUpdateFailures = 27;
+  uint64 processMetadataUpdateFailures = 28;
 }
 
 message EBPFUDPNATDiagnostics {

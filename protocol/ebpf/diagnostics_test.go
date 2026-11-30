@@ -208,12 +208,38 @@ func TestEBPFDiagnosticsIncludesEffectiveTCState(t *testing.T) {
 }
 
 func TestEBPFDiagnosticsSchemaVersionIncludesEffectiveRuntimeFields(t *testing.T) {
-	if adapter.EBPFDiagnosticsSchemaVersion != 27 {
-		t.Fatalf("schema version = %d, want 27 after cgroup recovery diagnostics update", adapter.EBPFDiagnosticsSchemaVersion)
+	if adapter.EBPFDiagnosticsSchemaVersion != 28 {
+		t.Fatalf("schema version = %d, want 28 after diagnostics semantics update", adapter.EBPFDiagnosticsSchemaVersion)
 	}
 	diagnostics := diagnosticsForAPI(EBPFDiagnostics{SchemaVersion: adapter.EBPFDiagnosticsSchemaVersion, LocalCgroupAttachMode: "link_create"})
-	if diagnostics.SchemaVersion != 27 {
-		t.Fatalf("diagnostics schema version = %d, want 27", diagnostics.SchemaVersion)
+	if diagnostics.SchemaVersion != 28 {
+		t.Fatalf("diagnostics schema version = %d, want 28", diagnostics.SchemaVersion)
+	}
+}
+
+func TestCurrentIssueDoesNotReuseHistoricalWarning(t *testing.T) {
+	diagnostics := EBPFDiagnostics{
+		State:               EBPFDiagnosticsStateNormal,
+		LastError:           "previous network failure",
+		LocalBypassRuleSet:  scopedBypassRuleSetDiagnostics{Consistent: true},
+		SharedBypassRuleSet: scopedBypassRuleSetDiagnostics{Consistent: true},
+		PolicyEpoch:         EBPFPolicyEpochDiagnostics{Converged: true},
+	}
+	if issue := deriveCurrentIssue(diagnostics); issue != "" {
+		t.Fatalf("historical warning became current issue: %q", issue)
+	}
+	diagnostics.RecoveryPending = true
+	if issue := deriveCurrentIssue(diagnostics); issue != "recovery_pending" {
+		t.Fatalf("pending recovery issue = %q", issue)
+	}
+	diagnostics.RecoveryPending = false
+	diagnostics.TCAssignmentSweepFailure = "lookup failed"
+	if issue := deriveCurrentIssue(diagnostics); issue != "tc_maintenance_failed" {
+		t.Fatalf("maintenance issue = %q", issue)
+	}
+	diagnostics.TCAssignmentSweepFailure = ""
+	if issue := deriveCurrentIssue(diagnostics); issue != "" {
+		t.Fatalf("completed recovery retained current issue: %q", issue)
 	}
 }
 
@@ -276,6 +302,8 @@ func TestKernelRuntimeForAPI(t *testing.T) {
 			Maps: []commonEBPF.MapOccupancy{{
 				ID: 9, Name: "sb_shared_flows", Category: "runtime", Type: "LRUHash", MaxEntries: 4096,
 				Entries: 3, Supported: true,
+				AllocationMode: "dynamic", OccupancyReason: "test_reason",
+				EntryBreakdown: []commonEBPF.MapEntryCount{{Kind: "policy_bypass", Entries: 3}},
 			}},
 			Error: "map enumeration incomplete",
 		},
@@ -288,7 +316,9 @@ func TestKernelRuntimeForAPI(t *testing.T) {
 	}
 	if diagnostics.MapOccupancy.Status != "unknown" || diagnostics.MapOccupancy.Error != "map enumeration incomplete" ||
 		len(diagnostics.MapOccupancy.Maps) != 1 || diagnostics.MapOccupancy.Maps[0].Entries != 3 ||
-		diagnostics.MapOccupancy.Maps[0].Category != "runtime" {
+		diagnostics.MapOccupancy.Maps[0].Category != "runtime" ||
+		diagnostics.MapOccupancy.Maps[0].AllocationMode != "dynamic" || diagnostics.MapOccupancy.Maps[0].OccupancyReason != "test_reason" ||
+		len(diagnostics.MapOccupancy.Maps[0].EntryBreakdown) != 1 || diagnostics.MapOccupancy.Maps[0].EntryBreakdown[0].Entries != 3 {
 		t.Fatalf("unexpected map occupancy: %+v", diagnostics.MapOccupancy)
 	}
 }
@@ -309,6 +339,9 @@ func TestDiagnosticsReportsNormalWithAHealthyAttachment(t *testing.T) {
 	diagnostics := inbound.Diagnostics()
 	if diagnostics.State != EBPFDiagnosticsStateNormal {
 		t.Fatalf("state = %s, want %s", diagnostics.State, EBPFDiagnosticsStateNormal)
+	}
+	if diagnostics.CurrentIssue != "" {
+		t.Fatalf("healthy attachment reported a current issue: %q", diagnostics.CurrentIssue)
 	}
 	if len(diagnostics.Attachments) != 1 || diagnostics.Attachments[0].InterfaceName != "eth0" {
 		t.Fatalf("attachments = %+v, want one entry for eth0", diagnostics.Attachments)

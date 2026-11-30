@@ -92,6 +92,8 @@ func diagnosticsForAPI(diagnostics EBPFDiagnostics) adapter.EBPFRuntimeDiagnosti
 		TCLastReconcileAt:               diagnostics.TCLastReconcileAt,
 		TCNetworkGeneration:             diagnostics.TCNetworkGeneration,
 		TCReturnSweepEntries:            diagnostics.TCReturnSweepEntries,
+		TCAssignmentSampledPeak:         diagnostics.TCAssignmentSampledPeak,
+		TCReturnSampledPeak:             diagnostics.TCReturnSampledPeak,
 		TCReturnSweepCapacity:           diagnostics.TCReturnSweepCapacity,
 		TCReturnSweepScanned:            diagnostics.TCReturnSweepScanned,
 		TCReturnSweepRemoved:            diagnostics.TCReturnSweepRemoved,
@@ -119,6 +121,7 @@ func diagnosticsForAPI(diagnostics EBPFDiagnostics) adapter.EBPFRuntimeDiagnosti
 		WaitingInterfaces:               append([]string(nil), diagnostics.WaitingInterfaces...),
 		Attachments:                     attachments,
 		LastError:                       diagnostics.LastError,
+		CurrentIssue:                    diagnostics.CurrentIssue,
 		LastErrorAt:                     diagnostics.LastErrorAt,
 		LastRecoveryAt:                  diagnostics.LastRecoveryAt,
 		RecoveryPending:                 diagnostics.RecoveryPending,
@@ -177,6 +180,12 @@ func diagnosticsForAPI(diagnostics EBPFDiagnostics) adapter.EBPFRuntimeDiagnosti
 			TCReturnUpdateFailures:        diagnostics.Counters.TCReturnUpdateFailures,
 			TCReturnConflicts:             diagnostics.Counters.TCReturnConflicts,
 			TCReturnLookupFailures:        diagnostics.Counters.TCReturnLookupFailures,
+			TCReturnFlowMissing:           diagnostics.Counters.TCReturnFlowMissing,
+			TCReturnGenerationMismatch:    diagnostics.Counters.TCReturnGenerationMismatch,
+			TCReturnFragmentMissing:       diagnostics.Counters.TCReturnFragmentMissing,
+			TCReturnFragmentExpired:       diagnostics.Counters.TCReturnFragmentExpired,
+			ProcessOwnerUpdateFailures:    diagnostics.Counters.ProcessOwnerUpdateFailures,
+			ProcessMetadataUpdateFailures: diagnostics.Counters.ProcessMetadataUpdateFailures,
 			TCLocalFragmentPasses:         diagnostics.Counters.TCLocalFragmentPasses,
 			TCSharedFragmentPasses:        diagnostics.Counters.TCSharedFragmentPasses,
 			TokenReservationFailures:      diagnostics.Counters.TokenReservationFailures,
@@ -193,6 +202,11 @@ func diagnosticsForAPI(diagnostics EBPFDiagnostics) adapter.EBPFRuntimeDiagnosti
 		},
 	}
 	result.LocalSelfBypassReclaimLastAt = diagnostics.LocalSelfBypassReclaimLastAt
+	for _, attempt := range diagnostics.LocalSelfBypassFallbackAttempts {
+		result.LocalSelfBypassFallbackAttempts = append(result.LocalSelfBypassFallbackAttempts, adapter.EBPFSelfBypassFallbackAttempt{
+			Candidate: attempt.Candidate, Stage: attempt.Stage, Reason: attempt.Reason, Detail: attempt.Detail,
+		})
+	}
 	return result
 }
 
@@ -249,6 +263,10 @@ func kernelRuntimeForAPI(observedAt time.Time, runtimeState commonEBPF.RuntimeSt
 	}
 	maps := make([]adapter.EBPFMapDiagnostics, 0, len(runtimeState.MapOccupancy.Maps))
 	for _, item := range runtimeState.MapOccupancy.Maps {
+		var breakdown []adapter.EBPFMapEntryCount
+		for _, count := range item.EntryBreakdown {
+			breakdown = append(breakdown, adapter.EBPFMapEntryCount{Kind: count.Kind, Entries: count.Entries})
+		}
 		maps = append(maps, adapter.EBPFMapDiagnostics{
 			ID:                uint32(item.ID),
 			Name:              item.Name,
@@ -265,6 +283,9 @@ func kernelRuntimeForAPI(observedAt time.Time, runtimeState commonEBPF.RuntimeSt
 			OccupancyMode:     item.OccupancyMode,
 			EvictionMode:      item.EvictionMode,
 			AdmissionCritical: item.AdmissionCritical,
+			AllocationMode:    item.AllocationMode,
+			OccupancyReason:   item.OccupancyReason,
+			EntryBreakdown:    breakdown,
 		})
 	}
 	diagnostics := adapter.EBPFKernelRuntimeDiagnostics{

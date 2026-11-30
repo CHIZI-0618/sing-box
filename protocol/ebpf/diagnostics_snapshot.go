@@ -70,6 +70,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 			diagnostics.LocalSelfBypassAttachment = selfBypass.AttachmentBackend
 			diagnostics.LocalSelfBypassReclaim = selfBypass.ReclaimBackend
 			diagnostics.LocalSelfBypassFallbackReason = selfBypass.FallbackReason
+			diagnostics.LocalSelfBypassFallbackAttempts = selfBypass.FallbackAttempts
 			diagnostics.LocalSelfBypassReclaimAttempts = selfBypass.ReclaimAttempts
 			diagnostics.LocalSelfBypassReclaimedSockets = selfBypass.ReclaimedSockets
 			diagnostics.LocalSelfBypassReclaimFailures = selfBypass.ReclaimFailures
@@ -205,6 +206,8 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	diagnostics.TCAssignmentSweepComplete = i.tcAssignmentSweepComplete.Load()
 	diagnostics.TCAssignmentSweepEntries = i.tcAssignmentSweepEntries.Load()
 	diagnostics.TCReturnSweepEntries = i.tcReturnSweepEntries.Load()
+	diagnostics.TCAssignmentSampledPeak = i.tcAssignmentSampledPeak.Load()
+	diagnostics.TCReturnSampledPeak = i.tcReturnSampledPeak.Load()
 	diagnostics.TCReturnSweepCapacity = i.tcReturnSweepCapacity.Load()
 	diagnostics.TCReturnSweepScanned = i.tcReturnSweepScanned.Load()
 	diagnostics.TCReturnSweepRemoved = i.tcReturnSweepRemoved.Load()
@@ -362,13 +365,51 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 			diagnostics.Counters.TCReturnUpdateFailures = stats.ReturnUpdateFailures
 			diagnostics.Counters.TCReturnConflicts = stats.ReturnConflicts
 			diagnostics.Counters.TCReturnLookupFailures = stats.ReturnLookupFailures
+			diagnostics.Counters.TCReturnFlowMissing = stats.ReturnFlowMissing
+			diagnostics.Counters.TCReturnGenerationMismatch = stats.ReturnGenerationMismatch
+			diagnostics.Counters.TCReturnFragmentMissing = stats.ReturnFragmentMissing
+			diagnostics.Counters.TCReturnFragmentExpired = stats.ReturnFragmentExpired
 			diagnostics.Counters.TCLocalFragmentPasses = stats.LocalFragmentPasses
 			diagnostics.Counters.TCSharedFragmentPasses = stats.SharedFragmentPasses
 		}
 	}
+	if tracker, ok := i.processTracker.(interface {
+		Stats() (commonEBPF.ProcessTrackerStats, error)
+	}); ok {
+		if stats, err := tracker.Stats(); err == nil {
+			diagnostics.Counters.ProcessOwnerUpdateFailures = stats.OwnerUpdateFailures
+			diagnostics.Counters.ProcessMetadataUpdateFailures = stats.MetadataUpdateFailures
+		}
+	}
 
 	diagnostics.State = deriveDiagnosticsState(diagnostics)
+	diagnostics.CurrentIssue = deriveCurrentIssue(diagnostics)
 	return diagnostics
+}
+
+func deriveCurrentIssue(d EBPFDiagnostics) string {
+	switch {
+	case d.RecoveryUnrecoverable:
+		return "backend_rebuild_required"
+	case !d.LocalBypassRuleSet.Consistent || !d.SharedBypassRuleSet.Consistent:
+		return "policy_inconsistent"
+	case d.State == EBPFDiagnosticsStateNeedsAttention:
+		return "data_plane_unavailable"
+	case d.TCRequiresRebuild || d.TCHealthStatus == "degraded":
+		return "tc_attachment_degraded"
+	case d.RecoveryPending:
+		return "recovery_pending"
+	case d.LocalBypassRuleSet.Pending || d.SharedBypassRuleSet.Pending || !d.PolicyEpoch.Converged:
+		return "policy_pending"
+	case d.LocalUDPState == "recovery_degraded":
+		return "udp_recovery_degraded"
+	case d.TCAssignmentSweepFailure != "":
+		return "tc_maintenance_failed"
+	case d.TCAssignmentSweepPressure || d.LocalUDPState == "map_pressure":
+		return "map_pressure"
+	default:
+		return ""
+	}
 }
 
 func (i *Inbound) waitingAttachmentDiagnostics(attachments []EBPFAttachmentDiagnostics) ([]string, []string) {

@@ -4,7 +4,7 @@ import "time"
 
 // EBPFDiagnosticsSchemaVersion versions the complete GetEBPFDiagnostics
 // response. It remains available even when no eBPF inbound is running.
-const EBPFDiagnosticsSchemaVersion = 27
+const EBPFDiagnosticsSchemaVersion = 28
 
 // EBPFDiagnosticsProvider exposes a running inbound's eBPF state to the
 // sing-box API without coupling the API service to the optional eBPF package.
@@ -50,6 +50,21 @@ type EBPFMapDiagnostics struct {
 	OccupancyMode     string
 	EvictionMode      string
 	AdmissionCritical bool
+	AllocationMode    string
+	OccupancyReason   string
+	EntryBreakdown    []EBPFMapEntryCount
+}
+
+type EBPFMapEntryCount struct {
+	Kind    string
+	Entries uint32
+}
+
+type EBPFSelfBypassFallbackAttempt struct {
+	Candidate string
+	Stage     string
+	Reason    string
+	Detail    string
 }
 
 type EBPFRuntimeDiagnostics struct {
@@ -107,6 +122,8 @@ type EBPFRuntimeDiagnostics struct {
 	TCLastReconcileAt               *time.Time
 	TCNetworkGeneration             uint64
 	TCReturnSweepEntries            uint64
+	TCAssignmentSampledPeak         uint64
+	TCReturnSampledPeak             uint64
 	TCReturnSweepCapacity           uint64
 	TCReturnSweepScanned            uint64
 	TCReturnSweepRemoved            uint64
@@ -133,9 +150,12 @@ type EBPFRuntimeDiagnostics struct {
 	WaitingRoles                    []string
 	WaitingInterfaces               []string
 
+	LocalSelfBypassFallbackAttempts []EBPFSelfBypassFallbackAttempt
+
 	Attachments []EBPFAttachmentDiagnostics
 
 	LastError             string
+	CurrentIssue          string
 	LastErrorAt           *time.Time
 	LastRecoveryAt        *time.Time
 	RecoveryPending       bool
@@ -219,6 +239,12 @@ type EBPFCounters struct {
 	TCReturnUpdateFailures        uint64
 	TCReturnConflicts             uint64
 	TCReturnLookupFailures        uint64
+	TCReturnFlowMissing           uint64
+	TCReturnGenerationMismatch    uint64
+	TCReturnFragmentMissing       uint64
+	TCReturnFragmentExpired       uint64
+	ProcessOwnerUpdateFailures    uint64
+	ProcessMetadataUpdateFailures uint64
 	TCLocalFragmentPasses         uint64
 	TCSharedFragmentPasses        uint64
 	TokenReservationFailures      uint64

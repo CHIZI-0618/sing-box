@@ -108,6 +108,8 @@ type inboundDiagnostics struct {
 	diagnostics                   tcOutcomeHistory
 	counters                      ebpfCounters
 	tcReturnSweepEntries          atomic.Uint64
+	tcAssignmentSampledPeak       atomic.Uint64
+	tcReturnSampledPeak           atomic.Uint64
 	tcReturnSweepCapacity         atomic.Uint64
 	tcReturnSweepScanned          atomic.Uint64
 	tcReturnSweepRemoved          atomic.Uint64

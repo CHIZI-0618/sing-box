@@ -71,7 +71,13 @@ func marshalEBPFKernelRuntime(source adapter.EBPFKernelRuntimeDiagnostics) *EBPF
 			OccupancyMode:     item.OccupancyMode,
 			EvictionMode:      item.EvictionMode,
 			AdmissionCritical: item.AdmissionCritical,
+			AllocationMode:    item.AllocationMode,
+			OccupancyReason:   item.OccupancyReason,
 		})
+		destinationMap := destination.MapOccupancy.Maps[len(destination.MapOccupancy.Maps)-1]
+		for _, count := range item.EntryBreakdown {
+			destinationMap.EntryBreakdown = append(destinationMap.EntryBreakdown, &EBPFMapEntryCount{Kind: count.Kind, Entries: count.Entries})
+		}
 	}
 	return destination
 }
@@ -130,6 +136,8 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 		TcLastReconcileAt:               optionalUnixMillis(source.TCLastReconcileAt),
 		TcNetworkGeneration:             source.TCNetworkGeneration,
 		TcReturnSweepEntries:            source.TCReturnSweepEntries,
+		TcAssignmentSampledPeak:         source.TCAssignmentSampledPeak,
+		TcReturnSampledPeak:             source.TCReturnSampledPeak,
 		TcReturnSweepCapacity:           source.TCReturnSweepCapacity,
 		TcReturnSweepScanned:            source.TCReturnSweepScanned,
 		TcReturnSweepRemoved:            source.TCReturnSweepRemoved,
@@ -151,6 +159,7 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 		CgroupRecoveryQueueOverflows:    source.CgroupRecoveryQueueOverflows,
 		CgroupRecoveryQueueOverflowAt:   optionalUnixMillis(source.CgroupRecoveryQueueOverflowAt),
 		LastError:                       source.LastError,
+		CurrentIssue:                    source.CurrentIssue,
 		LastErrorAt:                     optionalUnixMillis(source.LastErrorAt),
 		LastRecoveryAt:                  optionalUnixMillis(source.LastRecoveryAt),
 		RecoveryPending:                 source.RecoveryPending,
@@ -195,6 +204,12 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			TcReturnUpdateFailures:        source.Counters.TCReturnUpdateFailures,
 			TcReturnConflicts:             source.Counters.TCReturnConflicts,
 			TcReturnLookupFailures:        source.Counters.TCReturnLookupFailures,
+			TcReturnFlowMissing:           source.Counters.TCReturnFlowMissing,
+			TcReturnGenerationMismatch:    source.Counters.TCReturnGenerationMismatch,
+			TcReturnFragmentMissing:       source.Counters.TCReturnFragmentMissing,
+			TcReturnFragmentExpired:       source.Counters.TCReturnFragmentExpired,
+			ProcessOwnerUpdateFailures:    source.Counters.ProcessOwnerUpdateFailures,
+			ProcessMetadataUpdateFailures: source.Counters.ProcessMetadataUpdateFailures,
 			TcLocalFragmentPasses:         source.Counters.TCLocalFragmentPasses,
 			TcSharedFragmentPasses:        source.Counters.TCSharedFragmentPasses,
 			TokenReservationFailures:      source.Counters.TokenReservationFailures,
@@ -209,6 +224,11 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			FakeIPICMPPassThrough:         source.Counters.FakeIPICMPPassThrough,
 			FakeIPICMPRewriteFailureDrops: source.Counters.FakeIPICMPRewriteFailureDrops,
 		},
+	}
+	for _, attempt := range source.LocalSelfBypassFallbackAttempts {
+		destination.LocalSelfBypassFallbackAttempts = append(destination.LocalSelfBypassFallbackAttempts, &EBPFSelfBypassFallbackAttempt{
+			Candidate: attempt.Candidate, Stage: attempt.Stage, Reason: attempt.Reason, Detail: attempt.Detail,
+		})
 	}
 	for _, attachment := range source.Attachments {
 		destination.Attachments = append(destination.Attachments, &EBPFAttachmentDiagnostics{

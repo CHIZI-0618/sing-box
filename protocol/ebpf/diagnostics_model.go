@@ -192,6 +192,11 @@ type EBPFDiagnostics struct {
 	TCAssignmentSweepFailure        string     `json:"tc_assignment_sweep_failure,omitempty"`
 	TCAssignmentSweepLastAt         *time.Time `json:"tc_assignment_sweep_last_at,omitempty"`
 	TCAssignmentSweepPartialAt      *time.Time `json:"tc_assignment_sweep_partial_at,omitempty"`
+	// Sampled peaks use existing maintenance observations, not continuous
+	// accounting. They are lower bounds on the lifetime high-water marks.
+	TCAssignmentSampledPeak uint64 `json:"tc_assignment_sampled_peak"`
+	TCReturnSampledPeak     uint64 `json:"tc_return_sampled_peak"`
+
 	// CgroupRecoveryRingbufDrops counts release notifications rejected by the
 	// kernel ring buffer. CgroupRecoveryQueueOverflows counts notifications
 	// read successfully from that ring buffer but rejected by
@@ -203,6 +208,8 @@ type EBPFDiagnostics struct {
 	WaitingRoles                  []string   `json:"waiting_roles,omitempty"`
 	WaitingInterfaces             []string   `json:"waiting_interfaces,omitempty"`
 
+	LocalSelfBypassFallbackAttempts []commonEBPF.SelfBypassFallbackAttempt `json:"local_self_bypass_fallback_attempts,omitempty"`
+
 	Attachments []EBPFAttachmentDiagnostics `json:"attachments,omitempty"`
 
 	// LastError and LastErrorAt are the most recent warning recorded across
@@ -212,6 +219,10 @@ type EBPFDiagnostics struct {
 	// itself rate-limited into silence.
 	LastError   string     `json:"last_error,omitempty"`
 	LastErrorAt *time.Time `json:"last_error_at,omitempty"`
+
+	// CurrentIssue describes a confirmed outstanding condition. LastError is
+	// historical and must never be used by itself to infer current health.
+	CurrentIssue string `json:"current_issue,omitempty"`
 	// LastRecoveryAt is when a general-TC or shared-packet-rewrite failure
 	// most recently cleared on its own. Nil if none has, in this process.
 	LastRecoveryAt *time.Time `json:"last_recovery_at,omitempty"`

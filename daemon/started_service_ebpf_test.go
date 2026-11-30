@@ -78,14 +78,18 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 	manager := &testInboundManager{inbounds: []adapter.Inbound{
 		&testPlainInbound{tag: "direct-in"},
 		&testEBPFInbound{tag: "ebpf-in", diagnostics: adapter.EBPFRuntimeDiagnostics{
-			SchemaVersion: adapter.EBPFDiagnosticsSchemaVersion,
-			ObservedAt:    observedAt,
-			Tag:           "ebpf-in",
-			State:         "recovering",
-			LocalEnabled:  true,
-			TCRoutingSlot: 2,
-			LastError:     "attachment missing",
-			LastErrorAt:   &lastErrorAt,
+			SchemaVersion:                   adapter.EBPFDiagnosticsSchemaVersion,
+			ObservedAt:                      observedAt,
+			Tag:                             "ebpf-in",
+			State:                           "recovering",
+			LocalEnabled:                    true,
+			TCRoutingSlot:                   2,
+			LastError:                       "attachment missing",
+			CurrentIssue:                    "recovery_pending",
+			TCAssignmentSampledPeak:         23,
+			TCReturnSampledPeak:             42,
+			LocalSelfBypassFallbackAttempts: []adapter.EBPFSelfBypassFallbackAttempt{{Candidate: "sk_storage", Stage: "map_create", Reason: "unavailable", Detail: "not supported"}},
+			LastErrorAt:                     &lastErrorAt,
 			Attachments: []adapter.EBPFAttachmentDiagnostics{{
 				InterfaceName:  "wlan0",
 				InterfaceIndex: 7,
@@ -117,7 +121,9 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 			},
 			TCNetworkNamespace: "/proc/42/fd/7",
 			Counters: adapter.EBPFCounters{TCSharedFragmentPasses: 9,
-				TCReturnUpdateFailures: 2, TCReturnConflicts: 3, TCReturnLookupFailures: 4},
+				TCReturnUpdateFailures: 2, TCReturnConflicts: 3, TCReturnLookupFailures: 4,
+				TCReturnFlowMissing: 1, TCReturnGenerationMismatch: 1, TCReturnFragmentMissing: 1, TCReturnFragmentExpired: 1,
+				ProcessOwnerUpdateFailures: 7, ProcessMetadataUpdateFailures: 8},
 			UDPNAT: adapter.EBPFUDPNATDiagnostics{
 				ActiveSessions:       3,
 				CreatedSessions:      7,
@@ -136,6 +142,7 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 				Maps: []adapter.EBPFMapDiagnostics{{
 					ID: 7, Name: "sb_tcp_redirect", Category: "runtime", Type: "LRUHash", MaxEntries: 4096, Entries: 3, Pressure: "healthy", Supported: true,
 					OccupancyMode: "exact_scan", EvictionMode: "lru_safe_cache", AdmissionCritical: true,
+					AllocationMode: "dynamic", OccupancyReason: "", EntryBreakdown: []adapter.EBPFMapEntryCount{{Kind: "self_bypass", Entries: 3}},
 				}},
 			},
 		}},
@@ -167,6 +174,19 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 		t.Fatalf("inbounds = %d, want one eBPF provider", len(response.Inbounds))
 	}
 	diagnostics := response.Inbounds[0]
+	if diagnostics.CurrentIssue != "recovery_pending" || diagnostics.TcAssignmentSampledPeak != 23 || diagnostics.TcReturnSampledPeak != 42 ||
+		len(diagnostics.LocalSelfBypassFallbackAttempts) != 1 || diagnostics.LocalSelfBypassFallbackAttempts[0].Stage != "map_create" {
+		t.Fatalf("diagnostic context lost during marshalling: %+v", diagnostics)
+	}
+	if diagnostics.Counters.TcReturnFlowMissing != 1 || diagnostics.Counters.TcReturnGenerationMismatch != 1 ||
+		diagnostics.Counters.TcReturnFragmentMissing != 1 || diagnostics.Counters.TcReturnFragmentExpired != 1 ||
+		diagnostics.Counters.ProcessOwnerUpdateFailures != 7 || diagnostics.Counters.ProcessMetadataUpdateFailures != 8 {
+		t.Fatalf("classified counters lost during marshalling: %+v", diagnostics.Counters)
+	}
+	mapDiagnostics := response.KernelRuntime.MapOccupancy.Maps[0]
+	if mapDiagnostics.AllocationMode != "dynamic" || len(mapDiagnostics.EntryBreakdown) != 1 || mapDiagnostics.EntryBreakdown[0].Entries != 3 {
+		t.Fatalf("map semantics lost during marshalling: %+v", mapDiagnostics)
+	}
 	if diagnostics.Tag != "ebpf-in" || diagnostics.ObservedAt != observedAt.UnixMilli() {
 		t.Fatalf("unexpected diagnostics identity: %+v", diagnostics)
 	}
