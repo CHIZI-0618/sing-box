@@ -308,14 +308,13 @@ func TestUDPDirectReplyBindingChecksGeneration(t *testing.T) {
 // This generates many distinct destination addresses that all share one
 // port and asserts they land across more than one shard.
 func TestUDPReplySocketPoolShardsSpreadAcrossDestinationPort(t *testing.T) {
-	var pool udpReplySocketPool
 	counts := make(map[int]int)
 	for i := 0; i < 256; i++ {
 		destination := netip.AddrPortFrom(
 			netip.AddrFrom4([4]byte{203, 0, byte(i >> 8), byte(i)}),
 			443,
 		)
-		counts[pool.shardIndex(destination)]++
+		counts[shardIndexForAddrPort(destination, udpClientShardCount)]++
 	}
 	if len(counts) < 2 {
 		t.Fatalf(
