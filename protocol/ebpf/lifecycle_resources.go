@@ -19,7 +19,7 @@ func (i *Inbound) prepareCgroupBackend() error {
 		mapCapacity = commonEBPF.CompactCgroupMapCapacity()
 	}
 	backend, err := commonEBPF.PrepareCgroup(commonEBPF.CgroupConfig{
-		Path:         i.cgroupPath,
+		Path:         i.dataPlanes.cgroupPath,
 		EnableTCP:    i.enableTCP,
 		EnableUDP:    i.enableUDP,
 		EnableIPv6:   i.cgroupIPv6Enabled(),

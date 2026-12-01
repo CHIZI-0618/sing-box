@@ -53,8 +53,7 @@ func TestSharedCloseRetainsRetryOwner(t *testing.T) {
 
 func TestNeedsLPMPolicyUsesCompiledEntries(t *testing.T) {
 	inbound := &Inbound{
-		localEnabled:   true,
-		localDataPlane: localDataPlaneCgroup,
+		dataPlanes: newDataPlanePlan(true, localDataPlaneCgroup, false, ""),
 		localPolicy: localUIDPolicy{
 			IncludeUIDConfigured: true,
 		},
@@ -68,10 +67,8 @@ func TestNeedsLPMPolicyUsesCompiledEntries(t *testing.T) {
 		t.Fatal("a compiled UID entry requires an LPM trie update")
 	}
 
-	inbound.localEnabled = false
+	inbound.dataPlanes = newDataPlanePlan(false, "", true, sharedDataPlanePacketRewrite)
 	inbound.localPolicy = localUIDPolicy{}
-	inbound.sharedEnabled = true
-	inbound.sharedDataPlane = sharedDataPlanePacketRewrite
 	inbound.sharedOptions.IncludeSourceCIDR = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
 	if !inbound.needsLPMPolicy() {
 		t.Fatal("a shared source CIDR requires an LPM trie update")
@@ -80,10 +77,7 @@ func TestNeedsLPMPolicyUsesCompiledEntries(t *testing.T) {
 
 func TestNeedsLPMPolicySkipsRedundantFakeIPForceIntercept(t *testing.T) {
 	inbound := &Inbound{
-		localEnabled:        true,
-		localDataPlane:      localDataPlaneCgroup,
-		sharedEnabled:       true,
-		sharedDataPlane:     sharedDataPlanePacketRewrite,
+		dataPlanes:          newDataPlanePlan(true, localDataPlaneCgroup, true, sharedDataPlanePacketRewrite),
 		localDNSMode:        dnsModeHijack,
 		sharedDNSMode:       dnsModeHijack,
 		fakeIPIPv4Prefix:    netip.MustParsePrefix("198.18.0.0/15"),
@@ -265,9 +259,6 @@ type retryTestTCRuntime struct {
 }
 
 func (r *retryTestTCRuntime) Backend() *commonEBPF.TCBackend { return nil }
-func (r *retryTestTCRuntime) NetworkInfo() commonEBPF.TCNetworkInfo {
-	return commonEBPF.TCNetworkInfo{}
-}
 func (r *retryTestTCRuntime) TCDiagnostics() commonEBPF.TCDiagnostics {
 	return commonEBPF.TCDiagnostics{}
 }
@@ -279,7 +270,6 @@ func (r *retryTestTCRuntime) RepairInfrastructure() (bool, error) { return false
 func (r *retryTestTCRuntime) AttachmentStateChanged(string, []string) (bool, error) {
 	return false, nil
 }
-func (r *retryTestTCRuntime) AttachmentDescriptions() []string { return nil }
 func (r *retryTestTCRuntime) AttachmentDiagnostics() []commonEBPF.AttachmentInfo {
 	return nil
 }

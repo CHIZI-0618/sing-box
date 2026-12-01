@@ -28,28 +28,72 @@ func normalizeEnablement(localOption, sharedOption *bool) (bool, bool, error) {
 	return true, false, nil
 }
 
-type normalizedDataPlanes struct {
-	localEnabled    bool
-	localDataPlane  string
-	cgroupPath      string
-	sharedEnabled   bool
-	sharedDataPlane string
+type dataPlaneKind uint8
+
+const (
+	dataPlaneDisabled dataPlaneKind = iota
+	dataPlaneCgroup
+	dataPlaneSocketAssign
+	dataPlanePacketRewrite
+)
+
+func (p dataPlaneKind) String() string {
+	switch p {
+	case dataPlaneCgroup:
+		return localDataPlaneCgroup
+	case dataPlaneSocketAssign:
+		return localDataPlaneSocketAssign
+	case dataPlanePacketRewrite:
+		return sharedDataPlanePacketRewrite
+	default:
+		return "off"
+	}
 }
 
-func normalizeDataPlanes(options option.EBPFInboundOptions) (normalizedDataPlanes, error) {
+type dataPlanePlan struct {
+	local      dataPlaneKind
+	shared     dataPlaneKind
+	cgroupPath string
+}
+
+func (p dataPlanePlan) localEnabled() bool  { return p.local != dataPlaneDisabled }
+func (p dataPlanePlan) sharedEnabled() bool { return p.shared != dataPlaneDisabled }
+
+func newDataPlanePlan(localEnabled bool, local string, sharedEnabled bool, shared string) dataPlanePlan {
+	plan := dataPlanePlan{}
+	if localEnabled {
+		if local == localDataPlaneCgroup {
+			plan.local = dataPlaneCgroup
+		} else {
+			plan.local = dataPlaneSocketAssign
+		}
+	}
+	if sharedEnabled {
+		if shared == sharedDataPlanePacketRewrite {
+			plan.shared = dataPlanePacketRewrite
+		} else {
+			plan.shared = dataPlaneSocketAssign
+		}
+	}
+	return plan
+}
+
+func normalizeDataPlanes(options option.EBPFInboundOptions) (dataPlanePlan, error) {
 	localEnabled, sharedEnabled, err := normalizeEnablement(options.Local.Enabled, options.Shared.Enabled)
 	if err != nil {
-		return normalizedDataPlanes{}, err
+		return dataPlanePlan{}, err
 	}
 	localDataPlane, cgroupPath, err := normalizeLocalDataPlane(options.Local)
 	if err != nil {
-		return normalizedDataPlanes{}, err
+		return dataPlanePlan{}, err
 	}
 	sharedDataPlane, err := normalizeSharedDataPlane(options.Shared)
 	if err != nil {
-		return normalizedDataPlanes{}, err
+		return dataPlanePlan{}, err
 	}
-	return normalizedDataPlanes{localEnabled: localEnabled, localDataPlane: localDataPlane, cgroupPath: cgroupPath, sharedEnabled: sharedEnabled, sharedDataPlane: sharedDataPlane}, nil
+	plan := newDataPlanePlan(localEnabled, localDataPlane, sharedEnabled, sharedDataPlane)
+	plan.cgroupPath = cgroupPath
+	return plan, nil
 }
 
 func normalizeSharedDataPlane(options option.EBPFSharedOptions) (string, error) {

@@ -90,18 +90,12 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 	manager := &testInboundManager{inbounds: []adapter.Inbound{
 		&testPlainInbound{tag: "direct-in"},
 		&testEBPFInbound{tag: "ebpf-in", diagnostics: adapter.EBPFRuntimeDiagnostics{
-			SchemaVersion:                   adapter.EBPFDiagnosticsSchemaVersion,
-			ObservedAt:                      observedAt,
-			Tag:                             "ebpf-in",
-			State:                           "recovering",
-			LocalEnabled:                    true,
-			TCRoutingSlot:                   2,
-			LastError:                       "attachment missing",
-			CurrentIssue:                    "recovery_pending",
-			TCAssignmentSampledPeak:         23,
-			TCReturnSampledPeak:             42,
-			LocalSelfBypassFallbackAttempts: []adapter.EBPFSelfBypassFallbackAttempt{{Candidate: "sk_storage", Stage: "map_create", Reason: "unavailable", Detail: "not supported"}},
-			LastErrorAt:                     &lastErrorAt,
+			SchemaVersion:     adapter.EBPFDiagnosticsSchemaVersion,
+			ObservedAt:        observedAt,
+			Tag:               "ebpf-in",
+			State:             "recovering",
+			WaitingRoles:      []string{"shared"},
+			WaitingInterfaces: []string{"wlan2"},
 			Attachments: []adapter.EBPFAttachmentDiagnostics{{
 				InterfaceName:  "wlan0",
 				InterfaceIndex: 7,
@@ -109,40 +103,67 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 				Mechanism:      "tcx",
 				Slot:           2,
 			}},
-			LocalBypassRuleSet: adapter.EBPFBypassRuleSetDiagnostics{
-				Consistent: true,
-				BackendState: map[string]adapter.EBPFBypassRuleSetBackendState{
-					"TC": {Version: 3, Known: true},
-				},
-			},
-			LocalUDPState:                 "release_notification",
-			LocalUDPRecoveryMode:          "reverse_index",
-			LocalUDPMapPressure:           "healthy",
-			LocalUDPNetworkGeneration:     17,
-			LocalUDPReleaseObserver:       false,
-			LocalUDPReleaseFallbackReason: "release_notification_program_load_failed",
-			LocalUDPReleaseProgram:        "sb_ebpf_rel",
-			CgroupRecoveryRingbufDrops:    1,
-			CgroupRecoveryQueueOverflows:  2,
-			PolicyEpoch: adapter.EBPFPolicyEpochDiagnostics{
-				LocalConfirmed:  11,
-				LocalExpected:   12,
-				SharedConfirmed: 21,
-				SharedExpected:  21,
-				Converged:       false,
-			},
-			TCNetworkNamespace: "/proc/42/fd/7",
 			Counters: adapter.EBPFCounters{TCSharedFragmentPasses: 9,
 				TCReturnUpdateFailures: 2, TCReturnConflicts: 3, TCReturnLookupFailures: 4,
 				TCReturnFlowMissing: 1, TCReturnGenerationMismatch: 1, TCReturnFragmentMissing: 1, TCReturnFragmentExpired: 1,
 				ProcessOwnerUpdateFailures: 7, ProcessMetadataUpdateFailures: 8},
-			UDPNAT: adapter.EBPFUDPNATDiagnostics{
-				ActiveSessions:       3,
-				CreatedSessions:      7,
-				CapacityEvictions:    1,
-				QueueDrops:           2,
-				SocketReleaseEvents:  5,
-				SocketReleaseMatched: 4,
+			Local: adapter.EBPFPathDiagnostics{
+				Enabled: true,
+				BypassRuleSet: adapter.EBPFBypassRuleSetDiagnostics{
+					Consistent: true,
+					BackendState: map[string]adapter.EBPFBypassRuleSetBackendState{
+						"TC": {Version: 3, Known: true},
+					},
+				},
+			},
+			TC: adapter.EBPFTCStatus{
+				RoutingSlot: 2,
+				Assignment: adapter.EBPFTCAssignmentStatus{
+					SampledPeak: 23,
+					Scanned:     17,
+					Removed:     5,
+					Complete:    true,
+				},
+				Returns: adapter.EBPFTCReturnStatus{
+					SampledPeak: 42,
+				},
+				NetworkNamespace: "/proc/42/fd/7",
+			},
+			Recovery: adapter.EBPFRecoveryStatus{
+				LastError:            "attachment missing",
+				CurrentIssue:         "recovery_pending",
+				LastErrorAt:          &lastErrorAt,
+				CgroupRingbufDrops:   1,
+				CgroupQueueOverflows: 2,
+			},
+			SelfBypass: adapter.EBPFSelfBypassDiagnostics{
+				FallbackAttempts: []adapter.EBPFSelfBypassFallbackAttempt{{Candidate: "sk_storage", Stage: "map_create", Reason: "unavailable", Detail: "not supported"}},
+			},
+			UDP: adapter.EBPFUDPStatus{
+				State:                 "release_notification",
+				RecoveryMode:          "reverse_index",
+				MapPressure:           "healthy",
+				NetworkGeneration:     17,
+				ReleaseObserver:       false,
+				ReleaseFallbackReason: "release_notification_program_load_failed",
+				ReleaseProgram:        "sb_ebpf_rel",
+				NAT: adapter.EBPFUDPNATDiagnostics{
+					ActiveSessions:       3,
+					CreatedSessions:      7,
+					CapacityEvictions:    1,
+					QueueDrops:           2,
+					SocketReleaseEvents:  5,
+					SocketReleaseMatched: 4,
+				},
+			},
+			Policy: adapter.EBPFPolicyStatus{
+				Epoch: adapter.EBPFPolicyEpochDiagnostics{
+					LocalConfirmed:  11,
+					LocalExpected:   12,
+					SharedConfirmed: 21,
+					SharedExpected:  21,
+					Converged:       false,
+				},
 			},
 		}, runtime: adapter.EBPFKernelRuntimeDiagnostics{
 			ObservedAt: observedAt,
@@ -186,8 +207,13 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 		t.Fatalf("inbounds = %d, want one eBPF provider", len(response.Inbounds))
 	}
 	diagnostics := response.Inbounds[0]
-	if diagnostics.CurrentIssue != "recovery_pending" || diagnostics.TcAssignmentSampledPeak != 23 || diagnostics.TcReturnSampledPeak != 42 ||
-		len(diagnostics.LocalSelfBypassFallbackAttempts) != 1 || diagnostics.LocalSelfBypassFallbackAttempts[0].Stage != "map_create" {
+	if len(diagnostics.WaitingRoles) != 1 || diagnostics.WaitingRoles[0] != "shared" ||
+		len(diagnostics.WaitingInterfaces) != 1 || diagnostics.WaitingInterfaces[0] != "wlan2" ||
+		diagnostics.Tc.Assignment.Scanned != 17 || diagnostics.Tc.Assignment.Removed != 5 || !diagnostics.Tc.Assignment.Complete {
+		t.Fatalf("waiting or maintenance progress lost during marshalling: %+v", diagnostics)
+	}
+	if diagnostics.Recovery.CurrentIssue != "recovery_pending" || diagnostics.Tc.Assignment.SampledPeak != 23 || diagnostics.Tc.Returns.SampledPeak != 42 ||
+		len(diagnostics.SelfBypass.FallbackAttempts) != 1 || diagnostics.SelfBypass.FallbackAttempts[0].Stage != "map_create" {
 		t.Fatalf("diagnostic context lost during marshalling: %+v", diagnostics)
 	}
 	if diagnostics.Counters.TcReturnFlowMissing != 1 || diagnostics.Counters.TcReturnGenerationMismatch != 1 ||
@@ -202,36 +228,36 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 	if diagnostics.Tag != "ebpf-in" || diagnostics.ObservedAt != observedAt.UnixMilli() {
 		t.Fatalf("unexpected diagnostics identity: %+v", diagnostics)
 	}
-	if diagnostics.LastErrorAt == nil || *diagnostics.LastErrorAt != lastErrorAt.UnixMilli() {
-		t.Fatalf("last error timestamp = %v, want %d", diagnostics.LastErrorAt, lastErrorAt.UnixMilli())
+	if diagnostics.Recovery.LastErrorAt == nil || *diagnostics.Recovery.LastErrorAt != lastErrorAt.UnixMilli() {
+		t.Fatalf("last error timestamp = %v, want %d", diagnostics.Recovery.LastErrorAt, lastErrorAt.UnixMilli())
 	}
 	if len(diagnostics.Attachments) != 1 || diagnostics.Attachments[0].InterfaceIndex != 7 || diagnostics.Attachments[0].Slot != 2 {
 		t.Fatalf("attachments = %+v", diagnostics.Attachments)
 	}
-	if state := diagnostics.LocalBypassRuleSet.BackendState["TC"]; state == nil || !state.Known || state.Version != 3 {
+	if state := diagnostics.Local.BypassRuleSet.BackendState["TC"]; state == nil || !state.Known || state.Version != 3 {
 		t.Fatalf("backend state = %+v", state)
 	}
 	if diagnostics.Counters == nil || diagnostics.Counters.TcSharedFragmentPasses != 9 {
 		t.Fatalf("counters = %+v", diagnostics.Counters)
 	}
-	if diagnostics.UdpNAT == nil || diagnostics.UdpNAT.ActiveSessions != 3 || diagnostics.UdpNAT.CreatedSessions != 7 {
-		t.Fatalf("UDP NAT diagnostics = %+v", diagnostics.UdpNAT)
+	if diagnostics.Udp.Nat == nil || diagnostics.Udp.Nat.ActiveSessions != 3 || diagnostics.Udp.Nat.CreatedSessions != 7 {
+		t.Fatalf("UDP NAT diagnostics = %+v", diagnostics.Udp.Nat)
 	}
-	if diagnostics.CgroupRecoveryRingbufDrops != 1 || diagnostics.CgroupRecoveryQueueOverflows != 2 {
+	if diagnostics.Recovery.CgroupRingbufDrops != 1 || diagnostics.Recovery.CgroupQueueOverflows != 2 {
 		t.Fatalf("cgroup recovery diagnostics = %+v", diagnostics)
 	}
-	if diagnostics.LocalUdpState != "release_notification" || diagnostics.LocalUdpRecoveryMode != "reverse_index" ||
-		diagnostics.LocalUdpMapPressure != "healthy" || diagnostics.LocalUdpNetworkGeneration != 17 ||
-		diagnostics.LocalUdpReleaseObserver || diagnostics.LocalUdpReleaseFallbackReason != "release_notification_program_load_failed" ||
-		diagnostics.LocalUdpReleaseProgram != "sb_ebpf_rel" {
+	if diagnostics.Udp.State != "release_notification" || diagnostics.Udp.RecoveryMode != "reverse_index" ||
+		diagnostics.Udp.MapPressure != "healthy" || diagnostics.Udp.NetworkGeneration != 17 ||
+		diagnostics.Udp.ReleaseObserver || diagnostics.Udp.ReleaseFallbackReason != "release_notification_program_load_failed" ||
+		diagnostics.Udp.ReleaseProgram != "sb_ebpf_rel" {
 		t.Fatalf("local UDP diagnostics = %+v", diagnostics)
 	}
-	if diagnostics.PolicyEpoch == nil || diagnostics.PolicyEpoch.LocalConfirmed != 11 ||
-		diagnostics.PolicyEpoch.LocalExpected != 12 || diagnostics.PolicyEpoch.SharedConfirmed != 21 ||
-		diagnostics.PolicyEpoch.SharedExpected != 21 || diagnostics.PolicyEpoch.Converged {
-		t.Fatalf("policy epoch diagnostics = %+v", diagnostics.PolicyEpoch)
+	if diagnostics.Policy.Epoch == nil || diagnostics.Policy.Epoch.LocalConfirmed != 11 ||
+		diagnostics.Policy.Epoch.LocalExpected != 12 || diagnostics.Policy.Epoch.SharedConfirmed != 21 ||
+		diagnostics.Policy.Epoch.SharedExpected != 21 || diagnostics.Policy.Epoch.Converged {
+		t.Fatalf("policy epoch diagnostics = %+v", diagnostics.Policy.Epoch)
 	}
-	if diagnostics.TcNetworkNamespace != "/proc/42/fd/7" || diagnostics.TcRoutingSlot != 2 || diagnostics.Counters.TcReturnUpdateFailures != 2 ||
+	if diagnostics.Tc.NetworkNamespace != "/proc/42/fd/7" || diagnostics.Tc.RoutingSlot != 2 || diagnostics.Counters.TcReturnUpdateFailures != 2 ||
 		diagnostics.Counters.TcReturnConflicts != 3 || diagnostics.Counters.TcReturnLookupFailures != 4 {
 		t.Fatalf("isolated TC diagnostics = %+v", diagnostics)
 	}
@@ -268,7 +294,9 @@ func TestGetEBPFDiagnosticsGRPCRegistrationAndAuthentication(t *testing.T) {
 	service := &StartedService{
 		serviceStatus: &ServiceStatus{Status: ServiceStatus_STARTED},
 		instance: &Instance{inboundManager: &testInboundManager{inbounds: []adapter.Inbound{
-			&testEBPFInbound{tag: "ebpf-in", diagnostics: adapter.EBPFRuntimeDiagnostics{Tag: "ebpf-in"}},
+			&testEBPFInbound{tag: "ebpf-in", diagnostics: adapter.EBPFRuntimeDiagnostics{
+				Tag: "ebpf-in",
+			}},
 		}}},
 	}
 	server := NewServer(service, "test-secret")

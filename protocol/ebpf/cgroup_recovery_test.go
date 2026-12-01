@@ -6,13 +6,13 @@ import (
 	"context"
 	"errors"
 	"net/netip"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
+	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
@@ -20,50 +20,6 @@ import (
 
 	"golang.org/x/sys/unix"
 )
-
-type fakeCgroupRecoveryBackend struct {
-	drops      atomic.Uint64
-	dropPolls  atomic.Int32
-	sweepCalls atomic.Int32
-	swept      chan struct{}
-	polled     chan struct{}
-	sweepFunc  func() (commonEBPF.UDPRecoverySweepResult, error)
-}
-
-func (b *fakeCgroupRecoveryBackend) SweepUDPRecovery(time.Duration, uint32) (commonEBPF.UDPRecoverySweepResult, error) {
-	b.sweepCalls.Add(1)
-	result := commonEBPF.UDPRecoverySweepResult{Complete: true}
-	var err error
-	if b.sweepFunc != nil {
-		result, err = b.sweepFunc()
-	}
-	if b.swept != nil {
-		select {
-		case b.swept <- struct{}{}:
-		default:
-		}
-	}
-	return result, err
-}
-
-func (b *fakeCgroupRecoveryBackend) DeleteUDPRecovery(netip.AddrPort, uint64, uint32, uint64) (bool, error) {
-	return true, nil
-}
-
-func (b *fakeCgroupRecoveryBackend) UDPReleaseNotificationDrops() (uint64, error) {
-	b.dropPolls.Add(1)
-	if b.polled != nil {
-		select {
-		case b.polled <- struct{}{}:
-		default:
-		}
-	}
-	return b.drops.Load(), nil
-}
-
-func (b *fakeCgroupRecoveryBackend) IsClosed() bool {
-	return false
-}
 
 type fakeCgroupRedirectBackend struct {
 	present map[netip.AddrPort]commonEBPF.OriginalDestination
@@ -175,313 +131,6 @@ func waitCompleteSweep(t *testing.T, swept <-chan cgroupRecoverySweepOutcome) {
 	}
 }
 
-func TestCgroupRecoverySchedulerSweepsStartupKernelDrops(t *testing.T) {
-	backend := &fakeCgroupRecoveryBackend{
-		swept: make(chan struct{}, 4),
-	}
-	backend.drops.Store(3)
-
-	inbound := &Inbound{
-		logger: logger.NOP(),
-		inboundWorkers: inboundWorkers{
-			cgroupRecoveryEvents:      make(chan commonEBPF.UDPReleaseEvent, 4),
-			cgroupRecoverySweepWake:   make(chan struct{}, 1),
-			cgroupRecoveryExpiryWake:  make(chan struct{}, 1),
-			cgroupRecoveryReaderError: make(chan struct{}, 1),
-		},
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	timing := cgroupRecoveryTiming{
-		maxIdle:          40 * time.Millisecond,
-		continuation:     10 * time.Millisecond,
-		fallbackInterval: 50 * time.Millisecond,
-		watchdogInterval: 10 * time.Millisecond,
-	}
-	go inbound.runCgroupRecoverySchedulerLoop(ctx, backend, done, timing)
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-
-	// Expect an immediate watchdog sweep for the pre-existing startup drop count
-	// plus the follow-up sweep after maxIdle.
-	for i := range 2 {
-		select {
-		case <-backend.swept:
-		case <-time.After(time.Second):
-			t.Fatalf("timed out waiting for startup kernel-drop sweep %d (sweeps=%d polls=%d)", i+1, backend.sweepCalls.Load(), backend.dropPolls.Load())
-		}
-	}
-}
-
-func TestCgroupRecoverySchedulerSkipsSweepWhenHealthy(t *testing.T) {
-	backend := &fakeCgroupRecoveryBackend{
-		polled: make(chan struct{}, 8),
-	}
-
-	inbound := &Inbound{
-		logger: logger.NOP(),
-		inboundWorkers: inboundWorkers{
-			cgroupRecoveryEvents:      make(chan commonEBPF.UDPReleaseEvent, 4),
-			cgroupRecoverySweepWake:   make(chan struct{}, 1),
-			cgroupRecoveryExpiryWake:  make(chan struct{}, 1),
-			cgroupRecoveryReaderError: make(chan struct{}, 1),
-		},
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	timing := cgroupRecoveryTiming{
-		maxIdle:          40 * time.Millisecond,
-		continuation:     10 * time.Millisecond,
-		fallbackInterval: 50 * time.Millisecond,
-		watchdogInterval: 10 * time.Millisecond,
-	}
-	go inbound.runCgroupRecoverySchedulerLoop(ctx, backend, done, timing)
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-
-	waitFreshWatchdogPolls(t, backend.polled, 6)
-	cancel()
-	<-done
-
-	if got := backend.sweepCalls.Load(); got != 0 {
-		t.Fatalf("healthy ring-buffer scheduler ran %d unexpected map sweeps", got)
-	}
-}
-
-func TestCgroupRecoverySchedulerSweepsUserspaceDeletedRedirects(t *testing.T) {
-	backend := &fakeCgroupRecoveryBackend{
-		swept:  make(chan struct{}, 8),
-		polled: make(chan struct{}, 16),
-	}
-
-	inbound := &Inbound{
-		logger: logger.NOP(),
-		inboundWorkers: inboundWorkers{
-			cgroupRecoveryEvents:      make(chan commonEBPF.UDPReleaseEvent, 4),
-			cgroupRecoverySweepWake:   make(chan struct{}, 1),
-			cgroupRecoveryExpiryWake:  make(chan struct{}, 1),
-			cgroupRecoveryReaderError: make(chan struct{}, 1),
-		},
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	timing := cgroupRecoveryTiming{
-		maxIdle:          80 * time.Millisecond,
-		continuation:     10 * time.Millisecond,
-		fallbackInterval: 50 * time.Millisecond,
-		watchdogInterval: 10 * time.Millisecond,
-	}
-	go inbound.runCgroupRecoverySchedulerLoop(ctx, backend, done, timing)
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-
-	// Schedule first expiry wave, confirm the scheduler loop has consumed it
-	// (expiryWake drained and one subsequent watchdog tick observed), then
-	// schedule a second wave mid-window: the second must not starve the first,
-	// and both waves must complete before returning to zero-scan.
-	inbound.requestCgroupRecoveryExpirySweep()
-	deadline := time.Now().Add(time.Second)
-	for len(inbound.cgroupRecoveryExpiryWake) > 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for scheduler to consume first expiry wake")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	waitFreshWatchdogPolls(t, backend.polled, 1)
-	inbound.requestCgroupRecoveryExpirySweep()
-
-	for i := range 2 {
-		select {
-		case <-backend.swept:
-		case <-time.After(time.Second):
-			t.Fatalf("timed out waiting for userspace redirect expiry sweep %d (sweeps=%d)", i+1, backend.sweepCalls.Load())
-		}
-	}
-
-	sweepsAfterExpiry := backend.sweepCalls.Load()
-	// Drain stale buffered polls and observe an idle window strictly longer than maxIdle.
-	waitFreshWatchdogPolls(t, backend.polled, 10)
-	cancel()
-	<-done
-
-	if got := backend.sweepCalls.Load(); got != sweepsAfterExpiry {
-		t.Fatalf("scheduler continued sweeping after expiry completed: before=%d after=%d", sweepsAfterExpiry, got)
-	}
-}
-
-func TestCgroupRecoverySchedulerConsumesPendingPreStartExpirySweep(t *testing.T) {
-	backend := &fakeCgroupRecoveryBackend{
-		swept:  make(chan struct{}, 4),
-		polled: make(chan struct{}, 32),
-		sweepFunc: func() (commonEBPF.UDPRecoverySweepResult, error) {
-			return commonEBPF.UDPRecoverySweepResult{Complete: true}, nil
-		},
-	}
-
-	// Simulate a UDP redirect deleted during the startup window between listener
-	// start and startCgroupRecoveryScheduler(), while expiryWake is still nil.
-	inbound := &Inbound{logger: logger.NOP()}
-	inbound.requestCgroupRecoveryExpirySweep()
-
-	inbound.cgroupRecoveryAccess.Lock()
-	inbound.cgroupRecoveryEvents = make(chan commonEBPF.UDPReleaseEvent, 4)
-	inbound.cgroupRecoverySweepWake = make(chan struct{}, 1)
-	inbound.cgroupRecoveryExpiryWake = make(chan struct{}, 1)
-	inbound.cgroupRecoveryReaderError = make(chan struct{}, 1)
-	inbound.cgroupRecoveryAccess.Unlock()
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	timing := cgroupRecoveryTiming{
-		maxIdle:          30 * time.Millisecond,
-		continuation:     10 * time.Millisecond,
-		fallbackInterval: 50 * time.Millisecond,
-		watchdogInterval: 10 * time.Millisecond,
-	}
-	go inbound.runCgroupRecoverySchedulerLoop(ctx, backend, done, timing)
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-
-	select {
-	case <-backend.swept:
-	case <-time.After(time.Second):
-		t.Fatalf("timed out waiting for pre-start pending expiry sweep (sweeps=%d)", backend.sweepCalls.Load())
-	}
-
-	sweepsAfterExpiry := backend.sweepCalls.Load()
-	waitFreshWatchdogPolls(t, backend.polled, 6)
-	cancel()
-	<-done
-
-	if got := backend.sweepCalls.Load(); got != sweepsAfterExpiry {
-		t.Fatalf("scheduler continued sweeping after pre-start pending expiry completed: before=%d after=%d", sweepsAfterExpiry, got)
-	}
-}
-
-func TestCgroupRecoverySchedulerPaginatedExpiryCompletesFullPass(t *testing.T) {
-	timing := cgroupRecoveryTiming{
-		maxIdle:          30 * time.Millisecond,
-		continuation:     80 * time.Millisecond,
-		fallbackInterval: 100 * time.Millisecond,
-		watchdogInterval: 10 * time.Millisecond,
-	}
-
-	var mu sync.Mutex
-	var cursor int
-	page0 := make(map[string]time.Time)
-	page0Done := make(chan struct{}, 8)
-	passDone := make(chan struct{}, 8)
-
-	backend := &fakeCgroupRecoveryBackend{
-		polled: make(chan struct{}, 32),
-		sweepFunc: func() (commonEBPF.UDPRecoverySweepResult, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			if cursor == 0 {
-				now := time.Now()
-				var removed uint32
-				for key, expiry := range page0 {
-					if !expiry.After(now) {
-						delete(page0, key)
-						removed++
-					}
-				}
-				cursor = 1
-				select {
-				case page0Done <- struct{}{}:
-				default:
-				}
-				return commonEBPF.UDPRecoverySweepResult{Scanned: 1024, Removed: removed, Complete: false}, nil
-			}
-			cursor = 0
-			select {
-			case passDone <- struct{}{}:
-			default:
-			}
-			return commonEBPF.UDPRecoverySweepResult{Scanned: 1, Complete: true}, nil
-		},
-	}
-
-	inbound := &Inbound{
-		logger: logger.NOP(),
-		inboundWorkers: inboundWorkers{
-			cgroupRecoveryEvents:      make(chan commonEBPF.UDPReleaseEvent, 4),
-			cgroupRecoverySweepWake:   make(chan struct{}, 1),
-			cgroupRecoveryExpiryWake:  make(chan struct{}, 1),
-			cgroupRecoveryReaderError: make(chan struct{}, 1),
-		},
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go inbound.runCgroupRecoverySchedulerLoop(ctx, backend, done, timing)
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-
-	// Wave 1 and Wave 2 both live on page 0. Wait deterministically until pass 1
-	// has swept page 0 (reclaiming wave 1 and leaving cursor at page 1 while
-	// waiting for the 80ms continuation), then add wave 2 with a 30ms maxIdle so
-	// wave 2 expires while pass 1 is still in flight. The scheduler must finish
-	// pass 1 and then start a fresh full pass from cursor 0 to reclaim wave 2.
-	mu.Lock()
-	page0["wave1"] = time.Now().Add(timing.maxIdle)
-	mu.Unlock()
-	inbound.requestCgroupRecoveryExpirySweep()
-
-	select {
-	case <-page0Done:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for pass 1 to sweep page 0")
-	}
-
-	mu.Lock()
-	page0["wave2"] = time.Now().Add(timing.maxIdle)
-	mu.Unlock()
-	inbound.requestCgroupRecoveryExpirySweep()
-
-	// Expect two complete full passes: pass 1 reclaims wave 1, pass 2 starts from
-	// cursor 0 after wave 2 expires and reclaims wave 2.
-	for i := range 2 {
-		select {
-		case <-passDone:
-		case <-time.After(time.Second):
-			mu.Lock()
-			remaining := len(page0)
-			mu.Unlock()
-			t.Fatalf("timed out waiting for completed paginated sweep pass %d (sweeps=%d remaining=%d)", i+1, backend.sweepCalls.Load(), remaining)
-		}
-	}
-
-	mu.Lock()
-	remaining := len(page0)
-	mu.Unlock()
-	if remaining != 0 {
-		t.Fatalf("paginated expiry sweep left %d expired entries unreclaimed", remaining)
-	}
-
-	sweepsAfterPasses := backend.sweepCalls.Load()
-	waitFreshWatchdogPolls(t, backend.polled, 6)
-	cancel()
-	<-done
-
-	if got := backend.sweepCalls.Load(); got != sweepsAfterPasses {
-		t.Fatalf("scheduler continued sweeping after paginated expiry completed: before=%d after=%d", sweepsAfterPasses, got)
-	}
-}
-
 func TestDeleteCgroupUDPRedirectsOnlyWakesWhenPresent(t *testing.T) {
 	const listenerPort uint16 = 12345
 	addrAbsent := netip.MustParseAddr("127.64.0.10")
@@ -490,9 +139,6 @@ func TestDeleteCgroupUDPRedirectsOnlyWakesWhenPresent(t *testing.T) {
 	newInbound := func() *Inbound {
 		inbound := &Inbound{
 			logger: logger.NOP(),
-			inboundWorkers: inboundWorkers{
-				cgroupRecoveryExpiryWake: make(chan struct{}, 1),
-			},
 		}
 		inbound.listeners.port = listenerPort
 		return inbound
@@ -505,10 +151,8 @@ func TestDeleteCgroupUDPRedirectsOnlyWakesWhenPresent(t *testing.T) {
 		if len(backend.deleted) != 0 {
 			t.Fatalf("unexpected DeleteRedirect calls for kernel-deleted entries: %v", backend.deleted)
 		}
-		select {
-		case <-inbound.cgroupRecoveryExpiryWake:
+		if inbound.cgroupRecoveryExpiryPending {
 			t.Fatal("unexpected expiry sweep wake when no redirect existed")
-		default:
 		}
 	})
 
@@ -524,9 +168,7 @@ func TestDeleteCgroupUDPRedirectsOnlyWakesWhenPresent(t *testing.T) {
 		if len(backend.deleted) != 1 || backend.deleted[0] != keyPresent {
 			t.Fatalf("deleted redirects = %v, want [%v]", backend.deleted, keyPresent)
 		}
-		select {
-		case <-inbound.cgroupRecoveryExpiryWake:
-		default:
+		if !inbound.cgroupRecoveryExpiryPending {
 			t.Fatal("expected expiry sweep wake after userspace DeleteRedirect")
 		}
 	})
@@ -569,11 +211,11 @@ func prepareTestCgroupBackend(t *testing.T, listenerPort uint16) *commonEBPF.Cgr
 
 func TestCgroupRecoveryNormalReleaseSkipsSweep(t *testing.T) {
 	const listenerPort uint16 = 12345
-	timing := cgroupRecoveryTiming{
-		maxIdle:          40 * time.Millisecond,
-		continuation:     10 * time.Millisecond,
-		fallbackInterval: 50 * time.Millisecond,
-		watchdogInterval: 10 * time.Millisecond,
+	timing := ebpfRuntime.UDPRecoverySchedule{
+		MaxIdle:          40 * time.Millisecond,
+		Continuation:     10 * time.Millisecond,
+		FallbackInterval: 50 * time.Millisecond,
+		WatchdogInterval: 10 * time.Millisecond,
 	}
 
 	waitClientTableEmpty := func(t *testing.T, inbound *Inbound) {
@@ -601,12 +243,6 @@ func TestCgroupRecoveryNormalReleaseSkipsSweep(t *testing.T) {
 		inbound := &Inbound{
 			ctx:    t.Context(),
 			logger: logger.NOP(),
-			inboundWorkers: inboundWorkers{
-				cgroupRecoveryEvents:      make(chan commonEBPF.UDPReleaseEvent, 4),
-				cgroupRecoverySweepWake:   make(chan struct{}, 1),
-				cgroupRecoveryExpiryWake:  make(chan struct{}, 1),
-				cgroupRecoveryReaderError: make(chan struct{}, 1),
-			},
 		}
 		inbound.listeners.port = listenerPort
 		inbound.setCgroupBackend(backend)
@@ -614,11 +250,12 @@ func TestCgroupRecoveryNormalReleaseSkipsSweep(t *testing.T) {
 		t.Cleanup(func() { _ = inbound.udpNat.Close() })
 
 		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go inbound.runCgroupRecoverySchedulerLoop(ctx, counting, done, timing)
+		scheduler := ebpfRuntime.NewUDPRecoveryScheduler(counting, timing, ebpfRuntime.UDPRecoveryHooks{})
+		inbound.cgroupRecoveryScheduler = scheduler
+		scheduler.Start(ctx, true)
 		t.Cleanup(func() {
 			cancel()
-			<-done
+			scheduler.Stop()
 		})
 
 		const cookie uint64 = 4242
@@ -653,7 +290,7 @@ func TestCgroupRecoveryNormalReleaseSkipsSweep(t *testing.T) {
 
 		waitFreshWatchdogPolls(t, counting.polled, 6)
 		cancel()
-		<-done
+		scheduler.Stop()
 
 		if got := counting.sweepCalls.Load(); got != 0 {
 			t.Fatalf("normal connected UDP socket release triggered %d unexpected map sweeps", got)
@@ -673,12 +310,6 @@ func TestCgroupRecoveryNormalReleaseSkipsSweep(t *testing.T) {
 		inbound := &Inbound{
 			ctx:    t.Context(),
 			logger: logger.NOP(),
-			inboundWorkers: inboundWorkers{
-				cgroupRecoveryEvents:      make(chan commonEBPF.UDPReleaseEvent, 4),
-				cgroupRecoverySweepWake:   make(chan struct{}, 1),
-				cgroupRecoveryExpiryWake:  make(chan struct{}, 1),
-				cgroupRecoveryReaderError: make(chan struct{}, 1),
-			},
 		}
 		inbound.listeners.port = listenerPort
 		inbound.setCgroupBackend(backend)
@@ -686,11 +317,12 @@ func TestCgroupRecoveryNormalReleaseSkipsSweep(t *testing.T) {
 		t.Cleanup(func() { _ = inbound.udpNat.Close() })
 
 		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go inbound.runCgroupRecoverySchedulerLoop(ctx, counting, done, timing)
+		scheduler := ebpfRuntime.NewUDPRecoveryScheduler(counting, timing, ebpfRuntime.UDPRecoveryHooks{})
+		inbound.cgroupRecoveryScheduler = scheduler
+		scheduler.Start(ctx, true)
 		t.Cleanup(func() {
 			cancel()
-			<-done
+			scheduler.Stop()
 		})
 
 		const cookie uint64 = 4243
@@ -731,13 +363,13 @@ func TestCgroupRecoveryNormalReleaseSkipsSweep(t *testing.T) {
 
 		recovered, err := backend.RecoverUDPOriginal(netip.AddrPortFrom(aliasRedirect, listenerPort))
 		if !errors.Is(err, unix.ENOENT) {
-			t.Fatalf("reply alias was not reclaimed after maxIdle: recovered=%+v err=%v", recovered, err)
+			t.Fatalf("reply alias was not reclaimed after MaxIdle: recovered=%+v err=%v", recovered, err)
 		}
 
 		sweepsAfterReclaim := counting.sweepCalls.Load()
 		waitFreshWatchdogPolls(t, counting.polled, 6)
 		cancel()
-		<-done
+		scheduler.Stop()
 
 		if got := counting.sweepCalls.Load(); got != sweepsAfterReclaim {
 			t.Fatalf("scheduler continued sweeping after reply alias reclaim: before=%d after=%d", sweepsAfterReclaim, got)
@@ -763,28 +395,23 @@ func TestCgroupRecoveryReclaimsUserspaceDeletedRedirect(t *testing.T) {
 
 	inbound := &Inbound{
 		logger: logger.NOP(),
-		inboundWorkers: inboundWorkers{
-			cgroupRecoveryEvents:      make(chan commonEBPF.UDPReleaseEvent, 4),
-			cgroupRecoverySweepWake:   make(chan struct{}, 1),
-			cgroupRecoveryExpiryWake:  make(chan struct{}, 1),
-			cgroupRecoveryReaderError: make(chan struct{}, 1),
-		},
 	}
 	inbound.listeners.port = listenerPort
 	inbound.setCgroupBackend(backend)
 
 	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	timing := cgroupRecoveryTiming{
-		maxIdle:          40 * time.Millisecond,
-		continuation:     10 * time.Millisecond,
-		fallbackInterval: 50 * time.Millisecond,
-		watchdogInterval: 10 * time.Millisecond,
+	timing := ebpfRuntime.UDPRecoverySchedule{
+		MaxIdle:          40 * time.Millisecond,
+		Continuation:     10 * time.Millisecond,
+		FallbackInterval: 50 * time.Millisecond,
+		WatchdogInterval: 10 * time.Millisecond,
 	}
-	go inbound.runCgroupRecoverySchedulerLoop(ctx, counting, done, timing)
+	scheduler := ebpfRuntime.NewUDPRecoveryScheduler(counting, timing, ebpfRuntime.UDPRecoveryHooks{})
+	inbound.cgroupRecoveryScheduler = scheduler
+	scheduler.Start(ctx, true)
 	t.Cleanup(func() {
 		cancel()
-		<-done
+		scheduler.Stop()
 	})
 
 	// Simulate NAT idle-timeout cleanup calling DeleteRedirect in userspace.
@@ -795,7 +422,7 @@ func TestCgroupRecoveryReclaimsUserspaceDeletedRedirect(t *testing.T) {
 
 	recovered, err := backend.RecoverUDPOriginal(netip.AddrPortFrom(redirect, listenerPort))
 	if !errors.Is(err, unix.ENOENT) {
-		t.Fatalf("userspace-deleted redirect was not reclaimed after maxIdle: recovered=%+v err=%v", recovered, err)
+		t.Fatalf("userspace-deleted redirect was not reclaimed after MaxIdle: recovered=%+v err=%v", recovered, err)
 	}
 }
 
@@ -829,28 +456,23 @@ func TestCgroupRecoveryReclaimsAfterNetworkHandover(t *testing.T) {
 	inbound := &Inbound{
 		logger:         logger.NOP(),
 		networkManager: &testInterfaceNetworkManager{defaultMonitor: defaultMonitor},
-		inboundWorkers: inboundWorkers{
-			cgroupRecoveryEvents:      make(chan commonEBPF.UDPReleaseEvent, 4),
-			cgroupRecoverySweepWake:   make(chan struct{}, 1),
-			cgroupRecoveryExpiryWake:  make(chan struct{}, 1),
-			cgroupRecoveryReaderError: make(chan struct{}, 1),
-		},
 	}
 	inbound.listeners.port = listenerPort
 	inbound.setCgroupBackend(backend)
 
 	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	timing := cgroupRecoveryTiming{
-		maxIdle:          40 * time.Millisecond,
-		continuation:     10 * time.Millisecond,
-		fallbackInterval: 50 * time.Millisecond,
-		watchdogInterval: 10 * time.Millisecond,
+	timing := ebpfRuntime.UDPRecoverySchedule{
+		MaxIdle:          40 * time.Millisecond,
+		Continuation:     10 * time.Millisecond,
+		FallbackInterval: 50 * time.Millisecond,
+		WatchdogInterval: 10 * time.Millisecond,
 	}
-	go inbound.runCgroupRecoverySchedulerLoop(ctx, counting, done, timing)
+	scheduler := ebpfRuntime.NewUDPRecoveryScheduler(counting, timing, ebpfRuntime.UDPRecoveryHooks{})
+	inbound.cgroupRecoveryScheduler = scheduler
+	scheduler.Start(ctx, true)
 	t.Cleanup(func() {
 		cancel()
-		<-done
+		scheduler.Stop()
 	})
 
 	// Enqueue a prior-generation release event, then trigger a network handover
@@ -879,7 +501,7 @@ func TestCgroupRecoveryReclaimsAfterNetworkHandover(t *testing.T) {
 	sweepsAfterHandover := counting.sweepCalls.Load()
 	waitFreshWatchdogPolls(t, counting.polled, 6)
 	cancel()
-	<-done
+	scheduler.Stop()
 
 	if got := counting.sweepCalls.Load(); got != sweepsAfterHandover {
 		t.Fatalf("scheduler continued sweeping after handover reclaim: before=%d after=%d", sweepsAfterHandover, got)

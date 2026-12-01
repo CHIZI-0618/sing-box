@@ -144,7 +144,7 @@ func (s *sharedRewrite) runFlowJanitor(ctx context.Context, done chan<- struct{}
 			continue
 		}
 		dataPlane := s.dataPlaneInstance()
-		if dataPlane == nil || !dataPlane.IsEnabled() {
+		if dataPlane == nil || !dataPlane.State().Enabled {
 			pressure = false
 			knownPressure = false
 			belowExitRounds = 0

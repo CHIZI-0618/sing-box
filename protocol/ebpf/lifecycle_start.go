@@ -40,7 +40,7 @@ func (i *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 				return err
 			}
 		}
-		if i.localEnabled {
+		if i.dataPlanes.localEnabled() {
 			if err := i.startSelfBypass(); err != nil {
 				i.logger.Debug("eBPF cgroup self-bypass unavailable; using socket-cookie registration: ", err)
 			}
@@ -63,7 +63,7 @@ func (i *Inbound) startInbound() error {
 	if err := i.closeTCDataPlane(); err != nil {
 		return E.Cause(err, "reclaim previous TC data plane")
 	}
-	if i.localEnabled && i.androidUIDOptions != nil {
+	if i.dataPlanes.localEnabled() && i.androidUIDOptions != nil {
 		if err := i.resolveAndroidUIDPolicy(); err != nil {
 			return E.Cause(err, "resolve Android UID policy")
 		}
@@ -151,20 +151,20 @@ func (i *Inbound) startInbound() error {
 	}
 	tcNetworkInfo := commonEBPF.TCNetworkInfo{}
 	if dataPlane != nil {
-		tcNetworkInfo = dataPlane.NetworkInfo()
+		tcNetworkInfo = dataPlane.TCDiagnostics().NetworkInfo
 	}
 	tcFields := map[string]any{
 		"local_data_plane": func() string {
-			if !i.localEnabled {
+			if !i.dataPlanes.localEnabled() {
 				return "off"
 			}
-			return i.localDataPlane
+			return i.dataPlanes.local.String()
 		}(),
 		"shared_data_plane": func() string {
-			if !i.sharedEnabled {
+			if !i.dataPlanes.sharedEnabled() {
 				return "off"
 			}
-			return i.sharedDataPlane
+			return i.dataPlanes.shared.String()
 		}(),
 		"network":          network,
 		"local_ipv6":       i.localIPv6,
@@ -180,7 +180,7 @@ func (i *Inbound) startInbound() error {
 		tcFields["self_bypass_attachment"] = selfBypass.AttachmentBackend
 		tcFields["self_bypass_reclaim"] = selfBypass.ReclaimBackend
 	}
-	if i.sharedEnabled {
+	if i.dataPlanes.sharedEnabled() {
 		tcFields["shared_default_interface"] = i.sharedOptions.DefaultInterface
 	}
 	if defaultInterface != "" {
@@ -348,13 +348,14 @@ func (i *Inbound) logCgroupRuntime(network string, backend *commonEBPF.CgroupBac
 	if backend == nil {
 		return
 	}
+	diagnostics := backend.Diagnostics()
 	fields := map[string]any{
 		"network":               network,
 		"ipv6":                  i.cgroupIPv6Enabled(),
-		"udp_cleanup":           backend.UDPCleanupMode(),
-		"udp_time":              backend.UDPTimeMode(),
-		"udp_storage":           backend.UDPStorageMode(),
-		"userspace_udp_cleanup": backend.UDPUserspaceCleanupMode(),
+		"udp_cleanup":           diagnostics.UDP.CleanupMode,
+		"udp_time":              diagnostics.UDPTime,
+		"udp_storage":           diagnostics.UDPStorage,
+		"userspace_udp_cleanup": diagnostics.UDP.UserspaceCleanupMode,
 		"process_tracking":      i.processTrackingMode(),
 	}
 	if selfBypass := i.selfBypassDiagnostics(); selfBypass.DecisionBackend != "" {
@@ -365,7 +366,7 @@ func (i *Inbound) logCgroupRuntime(network string, backend *commonEBPF.CgroupBac
 		fields["self_bypass_attachment"] = selfBypass.AttachmentBackend
 		fields["self_bypass_reclaim"] = selfBypass.ReclaimBackend
 	}
-	if cgroup := backend.CgroupPath(); cgroup != "" {
+	if cgroup := diagnostics.Path; cgroup != "" {
 		fields["cgroup"] = cgroup
 	}
 	if listeners := i.listeners.String(); listeners != "" {
@@ -381,7 +382,7 @@ func (i *Inbound) logCgroupRuntime(network string, backend *commonEBPF.CgroupBac
 }
 
 func (i *Inbound) startProcessTracker() error {
-	if !i.localEnabled || !i.router.NeedFindProcess() || i.usePlatformProcessFinder ||
+	if !i.dataPlanes.localEnabled() || !i.router.NeedFindProcess() || i.usePlatformProcessFinder ||
 		i.processTracker != nil || i.processTrackerRollback != nil {
 		return nil
 	}
@@ -410,7 +411,7 @@ func (i *Inbound) processTrackingMode() string {
 	if i.usePlatformProcessFinder {
 		return "platform"
 	}
-	if !i.localEnabled || !i.router.NeedFindProcess() {
+	if !i.dataPlanes.localEnabled() || !i.router.NeedFindProcess() {
 		return "off"
 	}
 	if i.processTracker != nil {
@@ -445,7 +446,7 @@ func (i *Inbound) startCgroupUDPReleaseReader(backend *commonEBPF.CgroupBackend)
 }
 
 func (i *Inbound) selfBypassDiagnostics() commonEBPF.SelfBypassDiagnostics {
-	if !i.localEnabled || i.selfBypass == nil {
+	if !i.dataPlanes.localEnabled() || i.selfBypass == nil {
 		return commonEBPF.SelfBypassDiagnostics{}
 	}
 	return i.selfBypass.Diagnostics()
@@ -506,7 +507,7 @@ func (i *Inbound) checkKernelCapabilities() error {
 		SharedDataPlane:     sharedPlane,
 		Network:             network,
 		InterfaceNames:      i.sharedOptions.Interface,
-		CgroupPath:          i.cgroupPath,
+		CgroupPath:          i.dataPlanes.cgroupPath,
 		LocalInterface:      i.currentDefaultInterfaceName(),
 		EnableIPv6:          (localSelected && i.localIPv6) || (sharedSelected && i.sharedIPv6),
 		NeedLPMPolicy:       i.needsLPMPolicy(),
@@ -523,12 +524,12 @@ func (i *Inbound) checkKernelCapabilities() error {
 }
 
 func (i *Inbound) needsLPMPolicy() bool {
-	if (i.localEnabled && (len(i.localBypassExclude) > 0 || i.localPolicy.BypassPrivateAddress)) ||
-		(i.sharedEnabled && (len(i.sharedBypassExclude) > 0 || i.sharedBypassPrivate)) {
+	if (i.dataPlanes.localEnabled() && (len(i.localBypassExclude) > 0 || i.localPolicy.BypassPrivateAddress)) ||
+		(i.dataPlanes.sharedEnabled() && (len(i.sharedBypassExclude) > 0 || i.sharedBypassPrivate)) {
 		return true
 	}
-	if (i.localEnabled && i.fakeIPForceInterceptRequired(false)) ||
-		(i.sharedEnabled && i.fakeIPForceInterceptRequired(true)) {
+	if (i.dataPlanes.localEnabled() && i.fakeIPForceInterceptRequired(false)) ||
+		(i.dataPlanes.sharedEnabled() && i.fakeIPForceInterceptRequired(true)) {
 		return true
 	}
 	if (i.localSocketAssignEnabled() || i.localCgroupEnabled()) &&

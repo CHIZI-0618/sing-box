@@ -140,7 +140,7 @@ func TestApplyBypassCIDRPolicyRevertsAnEarlierBackendWhenALaterOneFails(t *testi
 	previous := bypassPolicyFor(t, netip.MustParsePrefix("10.0.0.0/8"))
 	next := bypassPolicyFor(t, netip.MustParsePrefix("192.168.0.0/16"))
 
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	inbound.tcDataPlane = newUnstartedTCRuntime(tc)
 	inbound.setCgroupBackend(&commonEBPF.CgroupBackend{}) // zero value: never usable
 	inbound.localBypassRules.policy = previous
@@ -204,7 +204,7 @@ func TestApplyBypassCIDRPolicyLeavesBackendVersionOnFailedRevert(t *testing.T) {
 	previous := oversizedBypassPolicy(t)
 	next := bypassPolicyFor(t, netip.MustParsePrefix("192.168.0.0/16"))
 
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	inbound.logger = log.NewNOPFactory().Logger()
 	inbound.tcDataPlane = newUnstartedTCRuntime(tc)
 	inbound.setCgroupBackend(&commonEBPF.CgroupBackend{}) // zero value: never usable
@@ -251,7 +251,7 @@ func TestApplyBypassCIDRPolicyVersionUnchangedForIdenticalContent(t *testing.T) 
 	tc := newLoopbackTestTCBackend(t)
 	policy := bypassPolicyFor(t, netip.MustParsePrefix("192.168.0.0/16"))
 
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	inbound.tcDataPlane = newUnstartedTCRuntime(tc)
 
 	if err := applyTestPolicyBackends(inbound, policy); err != nil {
@@ -295,7 +295,7 @@ func TestApplyBypassCIDRPolicyVersionUnchangedForIdenticalContent(t *testing.T) 
 func TestBypassRuleSetRetryCountOnlyCountsSchedulerRetries(t *testing.T) {
 	tc := newLoopbackTestTCBackend(t)
 
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	inbound.logger = log.NewNOPFactory().Logger()
 	inbound.tcDataPlane = newUnstartedTCRuntime(tc)
 	inbound.localBypassRules.started = true
@@ -350,7 +350,7 @@ func TestApplyBypassCIDRPolicySucceedsAcrossRealBackends(t *testing.T) {
 	tc := newLoopbackTestTCBackend(t)
 	next := bypassPolicyFor(t, netip.MustParsePrefix("192.168.0.0/16"))
 
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	inbound.tcDataPlane = newUnstartedTCRuntime(tc)
 	inbound.localBypassRules.policyVersion = 5
 	inbound.localBypassRules.expectedVersion = 5
@@ -390,7 +390,7 @@ func TestApplyBypassCIDRPolicySucceedsAcrossRealBackends(t *testing.T) {
 // attempt.
 func TestBypassRuleSetExpectedVersionTracksTheLatestAttemptEvenOnFailure(t *testing.T) {
 	tc := newLoopbackTestTCBackend(t)
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	inbound.logger = log.NewNOPFactory().Logger()
 	inbound.tcDataPlane = newUnstartedTCRuntime(tc)
 	inbound.setCgroupBackend(&commonEBPF.CgroupBackend{}) // zero value: never usable
@@ -456,7 +456,7 @@ func TestBypassRuleSetExpectedVersionTracksTheLatestAttemptEvenOnFailure(t *test
 // only records a dirty generation and wakes maintenance; the potentially
 // blocking BPF update is performed by the policy worker.
 func TestUpdateBypassRuleSetWakesTheSchedulerOnFailure(t *testing.T) {
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign, localBypassRules: bypassRuleSetState{started: true}}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, ""), localBypassRules: bypassRuleSetState{started: true}}
 	inbound.logger = log.NewNOPFactory().Logger()
 	inbound.policyWake = make(chan struct{}, 1)
 	inbound.tcDataPlane = newUnstartedTCRuntime(&commonEBPF.TCBackend{}) // zero value: never usable

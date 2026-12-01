@@ -61,86 +61,85 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		SchemaVersion:   adapter.EBPFDiagnosticsSchemaVersion,
 		ObservedAt:      time.Now(),
 		Tag:             i.Tag(),
-		LocalEnabled:    i.localEnabled,
-		SharedEnabled:   i.sharedEnabled,
+		Local:           adapter.EBPFPathDiagnostics{Enabled: i.dataPlanes.localEnabled()},
+		Shared:          adapter.EBPFPathDiagnostics{Enabled: i.dataPlanes.sharedEnabled()},
 		FakeIPICMPReply: i.fakeIPICMPReply,
 	}
-	if i.localEnabled {
-		diagnostics.LocalDataPlane = i.localDataPlane
+	if i.dataPlanes.localEnabled() {
+		diagnostics.Local.DataPlane = i.dataPlanes.local.String()
 		if runtime.selfBypass != nil {
 			selfBypass := runtime.selfBypass.Diagnostics()
-			diagnostics.LocalSelfBypassDecision = selfBypass.DecisionBackend
-			diagnostics.LocalSelfBypassProducer = selfBypass.ProducerBackend
-			diagnostics.LocalSelfBypassVisibility = selfBypass.VisibilityBackend
-			diagnostics.LocalSelfBypassCleanup = selfBypass.CleanupBackend
-			diagnostics.LocalSelfBypassAttachment = selfBypass.AttachmentBackend
-			diagnostics.LocalSelfBypassReclaim = selfBypass.ReclaimBackend
-			diagnostics.LocalSelfBypassFallbackReason = selfBypass.FallbackReason
-			diagnostics.LocalSelfBypassFallbackAttempts = make([]adapter.EBPFSelfBypassFallbackAttempt, 0, len(selfBypass.FallbackAttempts))
+			diagnostics.SelfBypass.Decision = selfBypass.DecisionBackend
+			diagnostics.SelfBypass.Producer = selfBypass.ProducerBackend
+			diagnostics.SelfBypass.Visibility = selfBypass.VisibilityBackend
+			diagnostics.SelfBypass.Cleanup = selfBypass.CleanupBackend
+			diagnostics.SelfBypass.Attachment = selfBypass.AttachmentBackend
+			diagnostics.SelfBypass.Reclaim = selfBypass.ReclaimBackend
+			diagnostics.SelfBypass.FallbackReason = selfBypass.FallbackReason
+			diagnostics.SelfBypass.FallbackAttempts = make([]adapter.EBPFSelfBypassFallbackAttempt, 0, len(selfBypass.FallbackAttempts))
 			for _, attempt := range selfBypass.FallbackAttempts {
-				diagnostics.LocalSelfBypassFallbackAttempts = append(diagnostics.LocalSelfBypassFallbackAttempts, adapter.EBPFSelfBypassFallbackAttempt{
+				diagnostics.SelfBypass.FallbackAttempts = append(diagnostics.SelfBypass.FallbackAttempts, adapter.EBPFSelfBypassFallbackAttempt{
 					Candidate: attempt.Candidate,
 					Stage:     attempt.Stage,
 					Reason:    attempt.Reason,
 					Detail:    attempt.Detail,
 				})
 			}
-			diagnostics.LocalSelfBypassReclaimAttempts = selfBypass.ReclaimAttempts
-			diagnostics.LocalSelfBypassReclaimedSockets = selfBypass.ReclaimedSockets
-			diagnostics.LocalSelfBypassReclaimFailures = selfBypass.ReclaimFailures
-			diagnostics.LocalSelfBypassStorageFailures = selfBypass.StorageWriteFails
-			diagnostics.LocalSelfBypassCookieFallbacks = selfBypass.CookieFallbacks
+			diagnostics.SelfBypass.ReclaimAttempts = selfBypass.ReclaimAttempts
+			diagnostics.SelfBypass.ReclaimedSockets = selfBypass.ReclaimedSockets
+			diagnostics.SelfBypass.ReclaimFailures = selfBypass.ReclaimFailures
+			diagnostics.SelfBypass.StorageFailures = selfBypass.StorageWriteFails
+			diagnostics.SelfBypass.CookieFallbacks = selfBypass.CookieFallbacks
 			if selfBypass.ReclaimLastAt != 0 {
 				lastAt := time.Unix(0, selfBypass.ReclaimLastAt)
-				diagnostics.LocalSelfBypassReclaimLastAt = &lastAt
+				diagnostics.SelfBypass.ReclaimLastAt = &lastAt
 			}
 		}
 	}
-	if backend := runtime.cgroupBackend; backend != nil && !backend.IsClosed() {
-		diagnostics.LocalCgroupAttachMode = backend.AttachMode()
-		diagnostics.LocalUDPCleanupMode = backend.UDPCleanupMode()
-		diagnostics.LocalUDPUserspaceCleanupMode = backend.UDPUserspaceCleanupMode()
-		diagnostics.LocalUDPStorageMode = backend.UDPStorageMode()
-		diagnostics.LocalUDPTimeMode = backend.UDPTimeMode()
-		udpState := backend.UDPStateDiagnostics()
-		diagnostics.LocalUDPState = udpState.State
-		diagnostics.LocalUDPRecoveryMode = udpState.RecoveryMode
-		diagnostics.LocalUDPMapPressure = udpState.MapPressure
-		diagnostics.LocalUDPNetworkGeneration = udpState.NetworkGeneration
-		if releasePath, ok := any(backend).(udpReleasePathDiagnostics); ok {
-			diagnostics.LocalUDPReleaseObserver,
-				diagnostics.LocalUDPReleaseFallbackReason,
-				diagnostics.LocalUDPReleaseProgram = releasePath.UDPReleasePathDiagnostics()
-		}
+	cgroup := runtime.cgroupBackend.Diagnostics()
+	if !cgroup.Closed {
+		diagnostics.Local.CgroupAttachMode = cgroup.AttachMode
+		diagnostics.UDP.CleanupMode = cgroup.UDP.CleanupMode
+		diagnostics.UDP.UserspaceCleanupMode = cgroup.UDP.UserspaceCleanupMode
+		diagnostics.UDP.StorageMode = cgroup.UDPStorage
+		diagnostics.UDP.TimeMode = cgroup.UDPTime
+		udpState := cgroup.UDP
+		diagnostics.UDP.State = udpState.State
+		diagnostics.UDP.RecoveryMode = udpState.RecoveryMode
+		diagnostics.UDP.MapPressure = udpState.MapPressure
+		diagnostics.UDP.NetworkGeneration = udpState.NetworkGeneration
+		diagnostics.UDP.ReleaseObserver = udpState.ReleaseObserver
+		diagnostics.UDP.ReleaseFallbackReason = udpState.ReleaseFallbackReason
+		diagnostics.UDP.ReleaseProgram = udpState.ReleaseProgram
 	}
-	if i.sharedEnabled {
-		diagnostics.SharedDataPlane = i.sharedDataPlane
+	if i.dataPlanes.sharedEnabled() {
+		diagnostics.Shared.DataPlane = i.dataPlanes.shared.String()
 	}
 
 	tcDataPlane := runtime.tcDataPlane
 	if tcDataPlane != nil {
 		diagnostics.Attachments = appendAttachmentDiagnostics(diagnostics.Attachments, tcDataPlane.AttachmentDiagnostics())
 		tc := tcDataPlane.TCDiagnostics()
-		diagnostics.TCListenerLookupMode = tc.ListenerLookupMode
-		diagnostics.TCAttachmentMode = tc.AttachmentMode
-		diagnostics.TCDeliveryInterface = tc.NetworkInfo.DeliveryInterface
-		diagnostics.TCNetworkNamespace = tc.NetworkInfo.Namespace
-		diagnostics.TCDeliveryInterfaceIndex = tc.NetworkInfo.DeliveryInterfaceIndex
-		diagnostics.TCRoutingMark = tc.NetworkInfo.RoutingMark
-		diagnostics.TCRoutingTable = tc.NetworkInfo.RoutingTable
-		diagnostics.TCRoutingPriority = tc.NetworkInfo.RoutingPriority
-		diagnostics.TCRoutingSlot = tc.NetworkInfo.RoutingSlot
-		diagnostics.TCAttachmentCount = tc.AttachmentCount
-		diagnostics.TCRetiredAttachmentCount = tc.RetiredAttachmentCount
-		diagnostics.TCRetiredDeliveryCount = tc.RetiredDeliveryCount
-		diagnostics.TCRequiresRebuild = tc.RequiresRebuild
-		diagnostics.TCBackendMode = "socket_assign"
+		diagnostics.TC.ListenerLookupMode = tc.ListenerLookupMode
+		diagnostics.TC.AttachmentMode = tc.AttachmentMode
+		diagnostics.TC.DeliveryInterface = tc.NetworkInfo.DeliveryInterface
+		diagnostics.TC.NetworkNamespace = tc.NetworkInfo.Namespace
+		diagnostics.TC.DeliveryInterfaceIndex = tc.NetworkInfo.DeliveryInterfaceIndex
+		diagnostics.TC.RoutingMark = tc.NetworkInfo.RoutingMark
+		diagnostics.TC.RoutingTable = tc.NetworkInfo.RoutingTable
+		diagnostics.TC.RoutingPriority = tc.NetworkInfo.RoutingPriority
+		diagnostics.TC.RoutingSlot = tc.NetworkInfo.RoutingSlot
+		diagnostics.TC.AttachmentCount = tc.AttachmentCount
+		diagnostics.TC.RetiredAttachmentCount = tc.RetiredAttachmentCount
+		diagnostics.TC.RetiredDeliveryCount = tc.RetiredDeliveryCount
+		diagnostics.TC.RequiresRebuild = tc.RequiresRebuild
+		diagnostics.TC.BackendMode = "socket_assign"
 		if tc.RequiresRebuild {
-			diagnostics.TCHealthStatus = "needs_reconcile"
+			diagnostics.TC.HealthStatus = "needs_reconcile"
 		} else if tc.AttachmentCount == 0 {
-			diagnostics.TCHealthStatus = "waiting_for_interface"
+			diagnostics.TC.HealthStatus = "waiting_for_interface"
 		} else {
-			diagnostics.TCHealthStatus = "attached"
+			diagnostics.TC.HealthStatus = "attached"
 		}
 	}
 	if shared := runtime.sharedRewrite; shared != nil {
@@ -149,9 +148,9 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		}
 	}
 	if i.localCgroupEnabled() {
-		if backend := runtime.cgroupBackend; backend != nil && !backend.IsClosed() {
+		if !cgroup.Closed {
 			diagnostics.Attachments = append(diagnostics.Attachments, EBPFAttachmentDiagnostics{
-				InterfaceName: backend.CgroupPath(),
+				InterfaceName: cgroup.Path,
 				Role:          "local",
 				Mechanism:     "cgroup",
 			})
@@ -192,84 +191,84 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		message, at := limiter.last()
 		if at.After(lastErrorAt) {
 			lastErrorAt = at
-			diagnostics.LastError = message
+			diagnostics.Recovery.LastError = message
 		}
 	}
 	if !lastErrorAt.IsZero() {
-		diagnostics.LastErrorAt = &lastErrorAt
+		diagnostics.Recovery.LastErrorAt = &lastErrorAt
 	}
 
 	i.diagnostics.access.Lock()
 	if !i.diagnostics.lastHealthCheckAt.IsZero() {
 		healthAt := i.diagnostics.lastHealthCheckAt
-		diagnostics.TCLastHealthCheckAt = &healthAt
-		if !i.diagnostics.lastHealthHealthy && diagnostics.TCHealthStatus == "attached" {
-			diagnostics.TCHealthStatus = "degraded"
+		diagnostics.TC.LastHealthCheckAt = &healthAt
+		if !i.diagnostics.lastHealthHealthy && diagnostics.TC.HealthStatus == "attached" {
+			diagnostics.TC.HealthStatus = "degraded"
 		}
 	}
 	if !i.diagnostics.lastReconcileAt.IsZero() {
 		reconcileAt := i.diagnostics.lastReconcileAt
-		diagnostics.TCLastReconcileAt = &reconcileAt
+		diagnostics.TC.LastReconcileAt = &reconcileAt
 	}
-	diagnostics.TCNetworkGeneration = runtime.networkGeneration
-	diagnostics.TCAssignmentSweepScanned = i.tcAssignmentSweepScanned.Load()
-	diagnostics.TCAssignmentSweepRemoved = i.tcAssignmentSweepRemoved.Load()
-	diagnostics.TCAssignmentSweepMissing = i.tcAssignmentSweepMissing.Load()
-	diagnostics.TCAssignmentSweepSuperseded = i.tcAssignmentSweepSuperseded.Load()
-	diagnostics.TCAssignmentSweepInFlight = i.tcAssignmentSweepInFlight.Load()
-	diagnostics.TCAssignmentSweepComplete = i.tcAssignmentSweepComplete.Load()
-	diagnostics.TCAssignmentSweepEntries = i.tcAssignmentSweepEntries.Load()
-	diagnostics.TCReturnSweepEntries = i.tcReturnSweepEntries.Load()
-	diagnostics.TCAssignmentSampledPeak = i.tcAssignmentSampledPeak.Load()
-	diagnostics.TCReturnSampledPeak = i.tcReturnSampledPeak.Load()
-	diagnostics.TCReturnSweepCapacity = i.tcReturnSweepCapacity.Load()
-	diagnostics.TCReturnSweepScanned = i.tcReturnSweepScanned.Load()
-	diagnostics.TCReturnSweepRemoved = i.tcReturnSweepRemoved.Load()
-	diagnostics.TCAssignmentSweepUsageKnown = i.tcAssignmentSweepUsageKnown.Load()
-	diagnostics.TCReturnSweepUsageKnown = i.tcReturnSweepUsageKnown.Load()
-	diagnostics.TCAssignmentSweepFailureMap, _ = i.tcAssignmentSweepFailureMap.Load().(string)
-	diagnostics.TCAssignmentSweepCapacity = i.tcAssignmentSweepCapacity.Load()
-	diagnostics.TCAssignmentSweepPressure = i.tcAssignmentSweepPressure.Load()
-	diagnostics.TCAssignmentSweepRuns = i.tcAssignmentSweepRuns.Load()
-	diagnostics.TCAssignmentSweepPartial = i.tcAssignmentSweepPartial.Load()
+	diagnostics.TC.NetworkGeneration = runtime.networkGeneration
+	diagnostics.TC.Assignment.Scanned = i.tcAssignmentSweepScanned.Load()
+	diagnostics.TC.Assignment.Removed = i.tcAssignmentSweepRemoved.Load()
+	diagnostics.TC.Assignment.Missing = i.tcAssignmentSweepMissing.Load()
+	diagnostics.TC.Assignment.Superseded = i.tcAssignmentSweepSuperseded.Load()
+	diagnostics.TC.Assignment.InFlight = i.tcAssignmentSweepInFlight.Load()
+	diagnostics.TC.Assignment.Complete = i.tcAssignmentSweepComplete.Load()
+	diagnostics.TC.Assignment.Entries = i.tcAssignmentSweepEntries.Load()
+	diagnostics.TC.Returns.Entries = i.tcReturnSweepEntries.Load()
+	diagnostics.TC.Assignment.SampledPeak = i.tcAssignmentSampledPeak.Load()
+	diagnostics.TC.Returns.SampledPeak = i.tcReturnSampledPeak.Load()
+	diagnostics.TC.Returns.Capacity = i.tcReturnSweepCapacity.Load()
+	diagnostics.TC.Returns.Scanned = i.tcReturnSweepScanned.Load()
+	diagnostics.TC.Returns.Removed = i.tcReturnSweepRemoved.Load()
+	diagnostics.TC.Assignment.UsageKnown = i.tcAssignmentSweepUsageKnown.Load()
+	diagnostics.TC.Returns.UsageKnown = i.tcReturnSweepUsageKnown.Load()
+	diagnostics.TC.Assignment.FailureMap, _ = i.tcAssignmentSweepFailureMap.Load().(string)
+	diagnostics.TC.Assignment.Capacity = i.tcAssignmentSweepCapacity.Load()
+	diagnostics.TC.Assignment.Pressure = i.tcAssignmentSweepPressure.Load()
+	diagnostics.TC.Assignment.Runs = i.tcAssignmentSweepRuns.Load()
+	diagnostics.TC.Assignment.Partial = i.tcAssignmentSweepPartial.Load()
 	if failure, ok := i.tcAssignmentSweepFailure.Load().(string); ok {
-		diagnostics.TCAssignmentSweepFailure = failure
+		diagnostics.TC.Assignment.Failure = failure
 	}
 	if at := i.tcAssignmentSweepLastAt.Load(); at != 0 {
 		t := time.Unix(0, at)
-		diagnostics.TCAssignmentSweepLastAt = &t
+		diagnostics.TC.Assignment.LastAt = &t
 	}
 	if at := i.tcAssignmentSweepPartialAt.Load(); at != 0 {
 		t := time.Unix(0, at)
-		diagnostics.TCAssignmentSweepPartialAt = &t
+		diagnostics.TC.Assignment.PartialAt = &t
 	}
-	diagnostics.CgroupRecoveryQueueOverflows = i.cgroupRecoveryQueueOverflows.Load()
+	diagnostics.Recovery.CgroupQueueOverflows = i.cgroupRecoveryQueueOverflows.Load()
 	if at := i.cgroupRecoveryQueueOverflowAt.Load(); at != 0 {
 		t := time.Unix(0, at)
-		diagnostics.CgroupRecoveryQueueOverflowAt = &t
+		diagnostics.Recovery.CgroupQueueOverflowAt = &t
 	}
 	if i.diagnostics.haveOutcome {
-		diagnostics.RecoveryPending = i.diagnostics.lastOutcome.general == tcSharedRewriteRecoverable ||
+		diagnostics.Recovery.Pending = i.diagnostics.lastOutcome.general == tcSharedRewriteRecoverable ||
 			i.diagnostics.lastOutcome.sharedRewrite == tcSharedRewriteRecoverable ||
 			i.diagnostics.lastOutcome.bypassRuleSet == tcSharedRewriteRecoverable
-		diagnostics.RecoveryUnrecoverable = i.diagnostics.lastOutcome.general == tcSharedRewriteUnrecoverable ||
+		diagnostics.Recovery.Unrecoverable = i.diagnostics.lastOutcome.general == tcSharedRewriteUnrecoverable ||
 			i.diagnostics.lastOutcome.sharedRewrite == tcSharedRewriteUnrecoverable ||
 			i.diagnostics.lastOutcome.bypassRuleSet == tcSharedRewriteUnrecoverable
 	}
-	if diagnostics.TCHealthStatus != "" {
-		if diagnostics.RecoveryUnrecoverable {
-			diagnostics.TCHealthStatus = "needs_reconcile"
-		} else if diagnostics.RecoveryPending {
-			diagnostics.TCHealthStatus = "recovering"
+	if diagnostics.TC.HealthStatus != "" {
+		if diagnostics.Recovery.Unrecoverable {
+			diagnostics.TC.HealthStatus = "needs_reconcile"
+		} else if diagnostics.Recovery.Pending {
+			diagnostics.TC.HealthStatus = "recovering"
 		}
 	}
 	if !i.diagnostics.lastRecoveryAt.IsZero() {
 		recoveryAt := i.diagnostics.lastRecoveryAt
-		diagnostics.LastRecoveryAt = &recoveryAt
+		diagnostics.Recovery.LastRecoveryAt = &recoveryAt
 	}
 	if !i.diagnostics.nextRetryAt.IsZero() {
 		nextRetryAt := i.diagnostics.nextRetryAt
-		diagnostics.NextRetryAt = &nextRetryAt
+		diagnostics.Recovery.NextRetryAt = &nextRetryAt
 	}
 	i.diagnostics.access.Unlock()
 
@@ -302,9 +301,9 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	if i.sharedSocketAssignEnabled() && runtime.tcBackend() != nil {
 		sharedState.BackendState["TC"] = BypassRuleSetBackendState{Version: i.sharedBypassRules.tc.version, Known: i.sharedBypassRules.tc.known}
 	}
-	diagnostics.LocalBypassRuleSet = localState
-	diagnostics.SharedBypassRuleSet = sharedState
-	diagnostics.PolicyEpoch = EBPFPolicyEpochDiagnostics{
+	diagnostics.Local.BypassRuleSet = localState
+	diagnostics.Shared.BypassRuleSet = sharedState
+	diagnostics.Policy.Epoch = EBPFPolicyEpochDiagnostics{
 		LocalConfirmed:  localState.PolicyVersion,
 		LocalExpected:   localState.ExpectedPolicyVersion,
 		SharedConfirmed: sharedState.PolicyVersion,
@@ -316,16 +315,16 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	}
 	i.bypassRuleSetAccess.Unlock()
 
-	diagnostics.UDPSessionCount = i.udpClientTable.count()
-	addUDPNATDiagnostics(&diagnostics.UDPNAT, i.udpNat.diagnostics())
+	diagnostics.UDP.SessionCount = i.udpClientTable.count()
+	addUDPNATDiagnostics(&diagnostics.UDP.NAT, i.udpNat.diagnostics())
 	if shared := runtime.sharedRewrite; shared != nil {
-		diagnostics.UDPSessionCount += shared.sharedUDPClientTable.count()
-		addUDPNATDiagnostics(&diagnostics.UDPNAT, shared.udpNat.diagnostics())
+		diagnostics.UDP.SessionCount += shared.sharedUDPClientTable.count()
+		addUDPNATDiagnostics(&diagnostics.UDP.NAT, shared.udpNat.diagnostics())
 	}
 	if backend := runtime.cgroupBackend; backend != nil {
 		var sampleError error
 		if drops, err := backend.UDPReleaseNotificationDrops(); err == nil {
-			diagnostics.CgroupRecoveryRingbufDrops = drops
+			diagnostics.Recovery.CgroupRingbufDrops = drops
 		} else {
 			sampleError = errors.Join(sampleError, err)
 		}
@@ -337,15 +336,15 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 			}
 			return value
 		}
-		diagnostics.UDPNAT.RedirectAdmissionFailures = readStat(commonEBPF.CgroupUDPStatTCPRedirectFailure) + readStat(commonEBPF.CgroupUDPStatUDPRedirectFailure)
-		diagnostics.UDPNAT.UDPTokenAdmissionFailures = readStat(commonEBPF.CgroupUDPStatUDPTokenFailure)
-		diagnostics.UDPNAT.UDPTokenReverseFailures = readStat(commonEBPF.CgroupUDPStatUDPTokenReverseFailure)
-		diagnostics.UDPNAT.UDPPeerAdmissionFailures = readStat(commonEBPF.CgroupUDPStatUDPPeerFailure)
-		diagnostics.UDPNAT.TCPPeerAdmissionFailures = readStat(commonEBPF.CgroupUDPStatTCPPeerFailure)
-		diagnostics.UDPNAT.UDPRecoveryAdmissionFailures = readStat(commonEBPF.CgroupUDPStatUDPRecoveryFailure)
+		diagnostics.UDP.NAT.RedirectAdmissionFailures = readStat(commonEBPF.CgroupUDPStatTCPRedirectFailure) + readStat(commonEBPF.CgroupUDPStatUDPRedirectFailure)
+		diagnostics.UDP.NAT.UDPTokenAdmissionFailures = readStat(commonEBPF.CgroupUDPStatUDPTokenFailure)
+		diagnostics.UDP.NAT.UDPTokenReverseFailures = readStat(commonEBPF.CgroupUDPStatUDPTokenReverseFailure)
+		diagnostics.UDP.NAT.UDPPeerAdmissionFailures = readStat(commonEBPF.CgroupUDPStatUDPPeerFailure)
+		diagnostics.UDP.NAT.TCPPeerAdmissionFailures = readStat(commonEBPF.CgroupUDPStatTCPPeerFailure)
+		diagnostics.UDP.NAT.UDPRecoveryAdmissionFailures = readStat(commonEBPF.CgroupUDPStatUDPRecoveryFailure)
 		i.recordCounterSample(&diagnostics, "cgroup", backend, sampleError)
 	}
-	diagnostics.UDPReplySockets = i.udpReplySockets.snapshot()
+	diagnostics.UDP.ReplySockets = i.udpReplySockets.snapshot()
 
 	diagnostics.Counters = i.counters.snapshot()
 	var sharedRewriteBackend *commonEBPF.SharedPacketRewriteBackend
@@ -423,7 +422,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	}
 
 	diagnostics.State = deriveDiagnosticsState(diagnostics)
-	diagnostics.CurrentIssue = deriveCurrentIssue(diagnostics)
+	diagnostics.Recovery.CurrentIssue = deriveCurrentIssue(diagnostics)
 	return diagnostics
 }
 
@@ -467,23 +466,23 @@ func (i *Inbound) recordCounterSample(d *EBPFDiagnostics, source string, owner a
 
 func deriveCurrentIssue(d EBPFDiagnostics) string {
 	switch {
-	case d.RecoveryUnrecoverable:
+	case d.Recovery.Unrecoverable:
 		return "backend_rebuild_required"
-	case !d.LocalBypassRuleSet.Consistent || !d.SharedBypassRuleSet.Consistent:
+	case !d.Local.BypassRuleSet.Consistent || !d.Shared.BypassRuleSet.Consistent:
 		return "policy_inconsistent"
 	case d.State == EBPFDiagnosticsStateNeedsAttention:
 		return "data_plane_unavailable"
-	case d.TCRequiresRebuild || d.TCHealthStatus == "degraded":
+	case d.TC.RequiresRebuild || d.TC.HealthStatus == "degraded":
 		return "tc_attachment_degraded"
-	case d.RecoveryPending:
+	case d.Recovery.Pending:
 		return "recovery_pending"
-	case d.LocalBypassRuleSet.Pending || d.SharedBypassRuleSet.Pending || !d.PolicyEpoch.Converged:
+	case d.Local.BypassRuleSet.Pending || d.Shared.BypassRuleSet.Pending || !d.Policy.Epoch.Converged:
 		return "policy_pending"
-	case d.LocalUDPState == "recovery_degraded":
+	case d.UDP.State == "recovery_degraded":
 		return "udp_recovery_degraded"
-	case d.TCAssignmentSweepFailure != "":
+	case d.TC.Assignment.Failure != "":
 		return "tc_maintenance_failed"
-	case d.TCAssignmentSweepPressure || d.LocalUDPState == "map_pressure":
+	case d.TC.Assignment.Pressure || d.UDP.State == "map_pressure":
 		return "map_pressure"
 	default:
 		return ""
@@ -520,7 +519,7 @@ func (i *Inbound) waitingAttachmentDiagnostics(attachments []EBPFAttachmentDiagn
 		}
 		add("local", defaultInterface)
 	}
-	if i.sharedEnabled && !attachmentHasRole(attachments, "shared") {
+	if i.dataPlanes.sharedEnabled() && !attachmentHasRole(attachments, "shared") {
 		configured := activeSharedInterfaces(i.sharedOptions.Interface, i.monitoredDefaultInterfaceName(), i.sharedOptions.DefaultInterface)
 		if len(configured) == 0 {
 			add("shared", "configured interface")
@@ -584,19 +583,19 @@ func deriveDiagnosticsState(d EBPFDiagnostics) string {
 	// EBPFDiagnostics.Attachments from before the backend gave up on it
 	// would otherwise let through) would suggest the fix is "wait", when it
 	// is not.
-	if d.RecoveryUnrecoverable || !d.LocalBypassRuleSet.Consistent || !d.SharedBypassRuleSet.Consistent {
+	if d.Recovery.Unrecoverable || !d.Local.BypassRuleSet.Consistent || !d.Shared.BypassRuleSet.Consistent {
 		return EBPFDiagnosticsStateNeedsAttention
 	}
-	if d.LocalEnabled && d.LocalDataPlane == "cgroup" && d.LocalCgroupAttachMode == "" {
+	if d.Local.Enabled && d.Local.DataPlane == "cgroup" && d.Local.CgroupAttachMode == "" {
 		return EBPFDiagnosticsStateNeedsAttention
 	}
-	if d.LocalEnabled && d.LocalDataPlane != "cgroup" && !attachmentHasRole(d.Attachments, "local") {
+	if d.Local.Enabled && d.Local.DataPlane != "cgroup" && !attachmentHasRole(d.Attachments, "local") {
 		return EBPFDiagnosticsStateWaitingForInterface
 	}
-	if d.SharedEnabled && !attachmentHasRole(d.Attachments, "shared") {
+	if d.Shared.Enabled && !attachmentHasRole(d.Attachments, "shared") {
 		return EBPFDiagnosticsStateWaitingForInterface
 	}
-	if d.RecoveryPending || d.LocalBypassRuleSet.Pending || d.SharedBypassRuleSet.Pending {
+	if d.Recovery.Pending || d.Local.BypassRuleSet.Pending || d.Shared.BypassRuleSet.Pending {
 		return EBPFDiagnosticsStateRecovering
 	}
 	return EBPFDiagnosticsStateNormal

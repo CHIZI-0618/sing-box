@@ -16,8 +16,7 @@ func TestSocketAssignmentIPv6Selection(t *testing.T) {
 				for _, sharedEnabled := range []bool{false, true} {
 					for _, local6 := range []bool{false, true} {
 						for _, shared6 := range []bool{false, true} {
-							i := &Inbound{localEnabled: localEnabled, localDataPlane: local, localIPv6: local6,
-								sharedEnabled: sharedEnabled, sharedDataPlane: shared, sharedIPv6: shared6}
+							i := &Inbound{dataPlanes: newDataPlanePlan(localEnabled, local, sharedEnabled, shared), localIPv6: local6, sharedIPv6: shared6}
 							want := localEnabled && local == localDataPlaneSocketAssign && local6 || sharedEnabled && shared == sharedDataPlaneSocketAssign && shared6
 							if i.socketAssignIPv6Enabled() != want {
 								t.Fatal("IPv6 leaked across data planes")
@@ -37,7 +36,7 @@ func TestLegacyTCNameRequiresMigration(t *testing.T) {
 }
 
 func TestLocalPolicyDoesNotUpdateSharedRewrite(t *testing.T) {
-	i := &Inbound{sharedEnabled: true, sharedDataPlane: sharedDataPlanePacketRewrite}
+	i := &Inbound{dataPlanes: newDataPlanePlan(false, "", true, sharedDataPlanePacketRewrite)}
 	i.setSharedRewrite(&sharedRewrite{dataPlane: &testSharedKernelRuntime{backend: &commonEBPF.SharedPacketRewriteBackend{}}})
 	// A closed shared backend must not participate in a local transaction.
 	if err := i.applyBypassCIDRPolicyLocked(nil); err != nil {
@@ -68,7 +67,7 @@ func TestPolicyTargetsFollowSelectedScope(t *testing.T) {
 		for _, shared := range []string{sharedDataPlanePacketRewrite, sharedDataPlaneSocketAssign} {
 			for _, localEnabled := range []bool{false, true} {
 				for _, sharedEnabled := range []bool{false, true} {
-					i := &Inbound{localEnabled: localEnabled, localDataPlane: local, sharedEnabled: sharedEnabled, sharedDataPlane: shared}
+					i := &Inbound{dataPlanes: newDataPlanePlan(localEnabled, local, sharedEnabled, shared)}
 					i.tcDataPlane = newUnstartedTCRuntime(&commonEBPF.TCBackend{})
 					i.setCgroupBackend(&commonEBPF.CgroupBackend{})
 					i.setSharedRewrite(&sharedRewrite{dataPlane: &testSharedKernelRuntime{backend: &commonEBPF.SharedPacketRewriteBackend{}}})
@@ -113,7 +112,7 @@ func TestConfiguredDataPlaneCombinationsRemainIndependent(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if !planes.localEnabled || !planes.sharedEnabled || planes.localDataPlane != local || planes.sharedDataPlane != shared {
+				if !planes.localEnabled() || !planes.sharedEnabled() || planes.local.String() != local || planes.shared.String() != shared {
 					t.Fatalf("normalized data planes = %+v", planes)
 				}
 				for _, mode := range []string{"", dnsModeRespectPolicy, dnsModeHijack, dnsModeOff} {

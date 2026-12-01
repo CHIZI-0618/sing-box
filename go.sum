@@ -10,8 +10,8 @@ filippo.io/edwards25519 v1.2.0/go.mod h1:xzAOLCNug/yB62zG1bQ8uziwrIqIuxhctzJT18Q
 filippo.io/hpke v0.4.0 h1:p575VVQ6ted4pL+it6M00V/f2qTZITO0zgmdKCkd5+A=
 filippo.io/hpke v0.4.0/go.mod h1:EmAN849/P3qdeK+PCMkDpDm83vRHM5cDipBJ8xbQLVY=
 github.com/BurntSushi/toml v0.3.1/go.mod h1:xHWCNGjB5oqiDr8zfno3MHue2Ht5sIBksp03qcyfWMU=
-github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.3.0.20261130170210-3fdef5160a6e h1:k41HI0WDvYzFb1VIiAnucSpcpPKhzU9ubX6Ix/HeV+w=
-github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.3.0.20261130170210-3fdef5160a6e/go.mod h1:L83DIvhtcHApBXKh+zT9Bxr9q1P0GXpw+1UURXZfOpE=
+github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.3.0.20261130190841-02254f908d08 h1:pEv9Vy7ia+rmqwl+ecDyeN8wesK5QutAhh9slTNgHSg=
+github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.3.0.20261130190841-02254f908d08/go.mod h1:L83DIvhtcHApBXKh+zT9Bxr9q1P0GXpw+1UURXZfOpE=
 github.com/RyuaNerin/go-krypto v1.3.0 h1:smavTzSMAx8iuVlGb4pEwl9MD2qicqMzuXR2QWp2/Pg=
 github.com/RyuaNerin/go-krypto v1.3.0/go.mod h1:9R9TU936laAIqAmjcHo/LsaXYOZlymudOAxjaBf62UM=
 github.com/RyuaNerin/testingutil v0.1.0 h1:IYT6JL57RV3U2ml3dLHZsVtPOP6yNK7WUVdzzlpNrss=

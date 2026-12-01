@@ -137,7 +137,7 @@ func (l *captureLogger) PanicContext(context.Context, ...any) {}
 // the state that is not a failure at all: a data plane is configured but no
 // matching interface exists yet, so there is nothing to attach to.
 func TestDiagnosticsReportsWaitingForInterfaceWhenNothingIsAttachedYet(t *testing.T) {
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	diagnostics := inbound.Diagnostics()
 	if diagnostics.SchemaVersion != adapter.EBPFDiagnosticsSchemaVersion || diagnostics.ObservedAt.IsZero() {
 		t.Fatalf("diagnostics metadata = version %d at %v, want schema version %d and timestamp", diagnostics.SchemaVersion, diagnostics.ObservedAt, adapter.EBPFDiagnosticsSchemaVersion)
@@ -151,7 +151,7 @@ func TestDiagnosticsReportsWaitingForInterfaceWhenNothingIsAttachedYet(t *testin
 }
 
 func TestEBPFDiagnosticsUsesShortRequestDrivenCache(t *testing.T) {
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	first := inbound.EBPFDiagnostics()
 	second := inbound.EBPFDiagnostics()
 	if !first.ObservedAt.Equal(second.ObservedAt) {
@@ -166,17 +166,22 @@ func TestEBPFDiagnosticsUsesShortRequestDrivenCache(t *testing.T) {
 
 func TestEBPFDiagnosticsIncludesEffectiveCgroupPaths(t *testing.T) {
 	diagnostics := diagnosticsForAPI(EBPFDiagnostics{
-		LocalCgroupAttachMode:        "legacy_exclusive",
-		LocalUDPCleanupMode:          "lru_fallback",
-		LocalUDPUserspaceCleanupMode: "deadline",
-		LocalUDPStorageMode:          "socket_storage",
-		LocalUDPTimeMode:             "coarse",
+
+		Local: adapter.EBPFPathDiagnostics{
+			CgroupAttachMode: "legacy_exclusive",
+		},
+		UDP: adapter.EBPFUDPStatus{
+			CleanupMode:          "lru_fallback",
+			UserspaceCleanupMode: "deadline",
+			StorageMode:          "socket_storage",
+			TimeMode:             "coarse",
+		},
 	})
-	if diagnostics.LocalCgroupAttachMode != "legacy_exclusive" ||
-		diagnostics.LocalUDPCleanupMode != "lru_fallback" ||
-		diagnostics.LocalUDPUserspaceCleanupMode != "deadline" ||
-		diagnostics.LocalUDPStorageMode != "socket_storage" ||
-		diagnostics.LocalUDPTimeMode != "coarse" {
+	if diagnostics.Local.CgroupAttachMode != "legacy_exclusive" ||
+		diagnostics.UDP.CleanupMode != "lru_fallback" ||
+		diagnostics.UDP.UserspaceCleanupMode != "deadline" ||
+		diagnostics.UDP.StorageMode != "socket_storage" ||
+		diagnostics.UDP.TimeMode != "coarse" {
 		t.Fatalf("effective cgroup paths were not propagated: %+v", diagnostics)
 	}
 }
@@ -184,55 +189,61 @@ func TestEBPFDiagnosticsIncludesEffectiveCgroupPaths(t *testing.T) {
 func TestEBPFDiagnosticsPreservesSelfBypassPath(t *testing.T) {
 	reclaimLastAt := time.Unix(123, 0)
 	diagnostics := diagnosticsForAPI(EBPFDiagnostics{
-		LocalSelfBypassDecision:         "cgroup_tgid",
-		LocalSelfBypassProducer:         "userspace_control",
-		LocalSelfBypassVisibility:       "cookie_hash",
-		LocalSelfBypassCleanup:          "userspace_unregister",
-		LocalSelfBypassAttachment:       "bpf_link",
-		LocalSelfBypassReclaim:          "proc_fd_reclaim",
-		LocalSelfBypassFallbackReason:   "socket_release_unavailable",
-		LocalSelfBypassReclaimAttempts:  3,
-		LocalSelfBypassReclaimedSockets: 2,
-		LocalSelfBypassReclaimFailures:  1,
-		LocalSelfBypassReclaimLastAt:    &reclaimLastAt,
-		LocalSelfBypassStorageFailures:  4,
-		LocalSelfBypassCookieFallbacks:  5,
+
+		SelfBypass: adapter.EBPFSelfBypassDiagnostics{
+			Decision:         "cgroup_tgid",
+			Producer:         "userspace_control",
+			Visibility:       "cookie_hash",
+			Cleanup:          "userspace_unregister",
+			Attachment:       "bpf_link",
+			Reclaim:          "proc_fd_reclaim",
+			FallbackReason:   "socket_release_unavailable",
+			ReclaimAttempts:  3,
+			ReclaimedSockets: 2,
+			ReclaimFailures:  1,
+			ReclaimLastAt:    &reclaimLastAt,
+			StorageFailures:  4,
+			CookieFallbacks:  5,
+		},
 	})
-	if diagnostics.LocalSelfBypassDecision != "cgroup_tgid" ||
-		diagnostics.LocalSelfBypassProducer != "userspace_control" ||
-		diagnostics.LocalSelfBypassVisibility != "cookie_hash" ||
-		diagnostics.LocalSelfBypassCleanup != "userspace_unregister" ||
-		diagnostics.LocalSelfBypassAttachment != "bpf_link" ||
-		diagnostics.LocalSelfBypassReclaim != "proc_fd_reclaim" ||
-		diagnostics.LocalSelfBypassFallbackReason != "socket_release_unavailable" ||
-		diagnostics.LocalSelfBypassReclaimAttempts != 3 ||
-		diagnostics.LocalSelfBypassReclaimedSockets != 2 ||
-		diagnostics.LocalSelfBypassReclaimFailures != 1 ||
-		diagnostics.LocalSelfBypassStorageFailures != 4 ||
-		diagnostics.LocalSelfBypassCookieFallbacks != 5 ||
-		diagnostics.LocalSelfBypassReclaimLastAt == nil || !diagnostics.LocalSelfBypassReclaimLastAt.Equal(reclaimLastAt) {
+	if diagnostics.SelfBypass.Decision != "cgroup_tgid" ||
+		diagnostics.SelfBypass.Producer != "userspace_control" ||
+		diagnostics.SelfBypass.Visibility != "cookie_hash" ||
+		diagnostics.SelfBypass.Cleanup != "userspace_unregister" ||
+		diagnostics.SelfBypass.Attachment != "bpf_link" ||
+		diagnostics.SelfBypass.Reclaim != "proc_fd_reclaim" ||
+		diagnostics.SelfBypass.FallbackReason != "socket_release_unavailable" ||
+		diagnostics.SelfBypass.ReclaimAttempts != 3 ||
+		diagnostics.SelfBypass.ReclaimedSockets != 2 ||
+		diagnostics.SelfBypass.ReclaimFailures != 1 ||
+		diagnostics.SelfBypass.StorageFailures != 4 ||
+		diagnostics.SelfBypass.CookieFallbacks != 5 ||
+		diagnostics.SelfBypass.ReclaimLastAt == nil || !diagnostics.SelfBypass.ReclaimLastAt.Equal(reclaimLastAt) {
 		t.Fatalf("self-bypass diagnostics were not preserved: %+v", diagnostics)
 	}
 }
 
 func TestEBPFDiagnosticsPreservesUDPAdmissionCounters(t *testing.T) {
 	diagnostics := diagnosticsForAPI(EBPFDiagnostics{
-		UDPNAT: UDPNATDiagnostics{
-			RedirectAdmissionFailures:    1,
-			UDPTokenAdmissionFailures:    2,
-			UDPTokenReverseFailures:      3,
-			UDPPeerAdmissionFailures:     4,
-			TCPPeerAdmissionFailures:     5,
-			UDPRecoveryAdmissionFailures: 6,
+
+		UDP: adapter.EBPFUDPStatus{
+			NAT: UDPNATDiagnostics{
+				RedirectAdmissionFailures:    1,
+				UDPTokenAdmissionFailures:    2,
+				UDPTokenReverseFailures:      3,
+				UDPPeerAdmissionFailures:     4,
+				TCPPeerAdmissionFailures:     5,
+				UDPRecoveryAdmissionFailures: 6,
+			},
 		},
 	})
-	if diagnostics.UDPNAT.RedirectAdmissionFailures != 1 ||
-		diagnostics.UDPNAT.UDPTokenAdmissionFailures != 2 ||
-		diagnostics.UDPNAT.UDPTokenReverseFailures != 3 ||
-		diagnostics.UDPNAT.UDPPeerAdmissionFailures != 4 ||
-		diagnostics.UDPNAT.TCPPeerAdmissionFailures != 5 ||
-		diagnostics.UDPNAT.UDPRecoveryAdmissionFailures != 6 {
-		t.Fatalf("UDP admission counters were not preserved: %+v", diagnostics.UDPNAT)
+	if diagnostics.UDP.NAT.RedirectAdmissionFailures != 1 ||
+		diagnostics.UDP.NAT.UDPTokenAdmissionFailures != 2 ||
+		diagnostics.UDP.NAT.UDPTokenReverseFailures != 3 ||
+		diagnostics.UDP.NAT.UDPPeerAdmissionFailures != 4 ||
+		diagnostics.UDP.NAT.TCPPeerAdmissionFailures != 5 ||
+		diagnostics.UDP.NAT.UDPRecoveryAdmissionFailures != 6 {
+		t.Fatalf("UDP admission counters were not preserved: %+v", diagnostics.UDP.NAT)
 	}
 }
 
@@ -240,66 +251,81 @@ func TestEBPFDiagnosticsIncludesEffectiveTCState(t *testing.T) {
 	observedHealth := time.Unix(1700000000, 0)
 	observedReconcile := observedHealth.Add(time.Second)
 	diagnostics := diagnosticsForAPI(EBPFDiagnostics{
-		SchemaVersion:            adapter.EBPFDiagnosticsSchemaVersion,
-		TCBackendMode:            "socket_assign",
-		TCListenerLookupMode:     "sockmap",
-		TCAttachmentMode:         "tcx",
-		TCDeliveryInterface:      "sb-delivery0",
-		TCDeliveryInterfaceIndex: 42,
-		TCRoutingMark:            1 << 29,
-		TCRoutingTable:           2022,
-		TCRoutingPriority:        10000,
-		TCRoutingSlot:            2,
-		TCAttachmentCount:        2,
-		TCRetiredAttachmentCount: 1,
-		TCRetiredDeliveryCount:   1,
-		TCRequiresRebuild:        false,
-		TCHealthStatus:           "attached",
-		TCLastHealthCheckAt:      &observedHealth,
-		TCLastReconcileAt:        &observedReconcile,
-		TCNetworkGeneration:      3,
+		SchemaVersion: adapter.EBPFDiagnosticsSchemaVersion,
+		TC: adapter.EBPFTCStatus{
+			BackendMode:            "socket_assign",
+			ListenerLookupMode:     "sockmap",
+			AttachmentMode:         "tcx",
+			DeliveryInterface:      "sb-delivery0",
+			DeliveryInterfaceIndex: 42,
+			RoutingMark:            1 << 29,
+			RoutingTable:           2022,
+			RoutingPriority:        10000,
+			RoutingSlot:            2,
+			AttachmentCount:        2,
+			RetiredAttachmentCount: 1,
+			RetiredDeliveryCount:   1,
+			RequiresRebuild:        false,
+			HealthStatus:           "attached",
+			LastHealthCheckAt:      &observedHealth,
+			LastReconcileAt:        &observedReconcile,
+			NetworkGeneration:      3,
+		},
 	})
-	if diagnostics.SchemaVersion != adapter.EBPFDiagnosticsSchemaVersion || diagnostics.TCBackendMode != "socket_assign" ||
-		diagnostics.TCListenerLookupMode != "sockmap" || diagnostics.TCAttachmentMode != "tcx" ||
-		diagnostics.TCDeliveryInterfaceIndex != 42 || diagnostics.TCAttachmentCount != 2 ||
-		diagnostics.TCNetworkGeneration != 3 || diagnostics.TCRoutingSlot != 2 || diagnostics.TCLastHealthCheckAt == nil ||
-		!diagnostics.TCLastHealthCheckAt.Equal(observedHealth) || diagnostics.TCLastReconcileAt == nil ||
-		!diagnostics.TCLastReconcileAt.Equal(observedReconcile) {
+	if diagnostics.SchemaVersion != adapter.EBPFDiagnosticsSchemaVersion || diagnostics.TC.BackendMode != "socket_assign" ||
+		diagnostics.TC.ListenerLookupMode != "sockmap" || diagnostics.TC.AttachmentMode != "tcx" ||
+		diagnostics.TC.DeliveryInterfaceIndex != 42 || diagnostics.TC.AttachmentCount != 2 ||
+		diagnostics.TC.NetworkGeneration != 3 || diagnostics.TC.RoutingSlot != 2 || diagnostics.TC.LastHealthCheckAt == nil ||
+		!diagnostics.TC.LastHealthCheckAt.Equal(observedHealth) || diagnostics.TC.LastReconcileAt == nil ||
+		!diagnostics.TC.LastReconcileAt.Equal(observedReconcile) {
 		t.Fatalf("effective TC state was not propagated: %+v", diagnostics)
 	}
 }
 
 func TestEBPFDiagnosticsSchemaVersionIncludesEffectiveRuntimeFields(t *testing.T) {
-	if adapter.EBPFDiagnosticsSchemaVersion != 29 {
-		t.Fatalf("schema version = %d, want 29 after diagnostics semantics update", adapter.EBPFDiagnosticsSchemaVersion)
+	if adapter.EBPFDiagnosticsSchemaVersion != 30 {
+		t.Fatalf("schema version = %d, want 30 after diagnostics semantics update", adapter.EBPFDiagnosticsSchemaVersion)
 	}
-	diagnostics := diagnosticsForAPI(EBPFDiagnostics{SchemaVersion: adapter.EBPFDiagnosticsSchemaVersion, LocalCgroupAttachMode: "link_create"})
-	if diagnostics.SchemaVersion != 29 {
-		t.Fatalf("diagnostics schema version = %d, want 29", diagnostics.SchemaVersion)
+	diagnostics := diagnosticsForAPI(EBPFDiagnostics{
+		SchemaVersion: adapter.EBPFDiagnosticsSchemaVersion,
+		Local: adapter.EBPFPathDiagnostics{
+			CgroupAttachMode: "link_create",
+		},
+	})
+	if diagnostics.SchemaVersion != 30 {
+		t.Fatalf("diagnostics schema version = %d, want 30", diagnostics.SchemaVersion)
 	}
 }
 
 func TestCurrentIssueDoesNotReuseHistoricalWarning(t *testing.T) {
 	diagnostics := EBPFDiagnostics{
-		State:               EBPFDiagnosticsStateNormal,
-		LastError:           "previous network failure",
-		LocalBypassRuleSet:  scopedBypassRuleSetDiagnostics{Consistent: true},
-		SharedBypassRuleSet: scopedBypassRuleSetDiagnostics{Consistent: true},
-		PolicyEpoch:         EBPFPolicyEpochDiagnostics{Converged: true},
+		State: EBPFDiagnosticsStateNormal,
+		Recovery: adapter.EBPFRecoveryStatus{
+			LastError: "previous network failure",
+		},
+		Local: adapter.EBPFPathDiagnostics{
+			BypassRuleSet: scopedBypassRuleSetDiagnostics{Consistent: true},
+		},
+		Shared: adapter.EBPFPathDiagnostics{
+			BypassRuleSet: scopedBypassRuleSetDiagnostics{Consistent: true},
+		},
+		Policy: adapter.EBPFPolicyStatus{
+			Epoch: EBPFPolicyEpochDiagnostics{Converged: true},
+		},
 	}
 	if issue := deriveCurrentIssue(diagnostics); issue != "" {
 		t.Fatalf("historical warning became current issue: %q", issue)
 	}
-	diagnostics.RecoveryPending = true
+	diagnostics.Recovery.Pending = true
 	if issue := deriveCurrentIssue(diagnostics); issue != "recovery_pending" {
 		t.Fatalf("pending recovery issue = %q", issue)
 	}
-	diagnostics.RecoveryPending = false
-	diagnostics.TCAssignmentSweepFailure = "lookup failed"
+	diagnostics.Recovery.Pending = false
+	diagnostics.TC.Assignment.Failure = "lookup failed"
 	if issue := deriveCurrentIssue(diagnostics); issue != "tc_maintenance_failed" {
 		t.Fatalf("maintenance issue = %q", issue)
 	}
-	diagnostics.TCAssignmentSweepFailure = ""
+	diagnostics.TC.Assignment.Failure = ""
 	if issue := deriveCurrentIssue(diagnostics); issue != "" {
 		t.Fatalf("completed recovery retained current issue: %q", issue)
 	}
@@ -307,7 +333,7 @@ func TestCurrentIssueDoesNotReuseHistoricalWarning(t *testing.T) {
 
 func TestDiagnosticsReportsWaitingSharedInterface(t *testing.T) {
 	inbound := &Inbound{
-		sharedEnabled: true,
+		dataPlanes:    newDataPlanePlan(false, "", true, sharedDataPlanePacketRewrite),
 		sharedOptions: option.EBPFSharedOptions{Interface: []string{"wlan2", "rmnet0"}},
 	}
 	diagnostics := inbound.Diagnostics()
@@ -323,7 +349,7 @@ func TestDiagnosticsReportsWaitingSharedInterface(t *testing.T) {
 }
 
 func TestDiagnosticsDoesNotReportCgroupAsWaitingForInterface(t *testing.T) {
-	inbound := &Inbound{localEnabled: true, localDataPlane: "cgroup"}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneCgroup, false, "")}
 	diagnostics := inbound.Diagnostics()
 	if diagnostics.State != EBPFDiagnosticsStateNeedsAttention {
 		t.Fatalf("state = %s, want %s", diagnostics.State, EBPFDiagnosticsStateNeedsAttention)
@@ -335,18 +361,21 @@ func TestDiagnosticsDoesNotReportCgroupAsWaitingForInterface(t *testing.T) {
 
 func TestEBPFDiagnosticsExposePolicyEpochConvergence(t *testing.T) {
 	diagnostics := diagnosticsForAPI(EBPFDiagnostics{
-		PolicyEpoch: EBPFPolicyEpochDiagnostics{
-			LocalConfirmed:  7,
-			LocalExpected:   8,
-			SharedConfirmed: 4,
-			SharedExpected:  4,
-			Converged:       false,
+
+		Policy: adapter.EBPFPolicyStatus{
+			Epoch: EBPFPolicyEpochDiagnostics{
+				LocalConfirmed:  7,
+				LocalExpected:   8,
+				SharedConfirmed: 4,
+				SharedExpected:  4,
+				Converged:       false,
+			},
 		},
 	})
-	if diagnostics.PolicyEpoch.LocalConfirmed != 7 || diagnostics.PolicyEpoch.LocalExpected != 8 ||
-		diagnostics.PolicyEpoch.SharedConfirmed != 4 || diagnostics.PolicyEpoch.SharedExpected != 4 ||
-		diagnostics.PolicyEpoch.Converged {
-		t.Fatalf("policy epoch was not propagated: %+v", diagnostics.PolicyEpoch)
+	if diagnostics.Policy.Epoch.LocalConfirmed != 7 || diagnostics.Policy.Epoch.LocalExpected != 8 ||
+		diagnostics.Policy.Epoch.SharedConfirmed != 4 || diagnostics.Policy.Epoch.SharedExpected != 4 ||
+		diagnostics.Policy.Epoch.Converged {
+		t.Fatalf("policy epoch was not propagated: %+v", diagnostics.Policy.Epoch)
 	}
 }
 
@@ -389,7 +418,7 @@ func TestKernelRuntimeForAPI(t *testing.T) {
 // case: local TC configured and actually attached to an interface, nothing
 // failing, no rollback anomaly.
 func TestDiagnosticsReportsNormalWithAHealthyAttachment(t *testing.T) {
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	inbound.tcDataPlane = &testTCRuntime{
 		attachments: []commonEBPF.AttachmentInfo{{
 			InterfaceName:  "eth0",
@@ -402,8 +431,8 @@ func TestDiagnosticsReportsNormalWithAHealthyAttachment(t *testing.T) {
 	if diagnostics.State != EBPFDiagnosticsStateNormal {
 		t.Fatalf("state = %s, want %s", diagnostics.State, EBPFDiagnosticsStateNormal)
 	}
-	if diagnostics.CurrentIssue != "" {
-		t.Fatalf("healthy attachment reported a current issue: %q", diagnostics.CurrentIssue)
+	if diagnostics.Recovery.CurrentIssue != "" {
+		t.Fatalf("healthy attachment reported a current issue: %q", diagnostics.Recovery.CurrentIssue)
 	}
 	if len(diagnostics.Attachments) != 1 || diagnostics.Attachments[0].InterfaceName != "eth0" {
 		t.Fatalf("attachments = %+v, want one entry for eth0", diagnostics.Attachments)
@@ -425,7 +454,7 @@ func TestDiagnosticsReportsRecoveringWhileAGeneralFailureIsOutstanding(t *testin
 		bypassRuleSet: tcSharedRewriteSettled,
 	})
 	diagnostics := inbound.Diagnostics()
-	if !diagnostics.RecoveryPending {
+	if !diagnostics.Recovery.Pending {
 		t.Fatal("RecoveryPending = false, want true with a Recoverable general outcome")
 	}
 	if diagnostics.State != EBPFDiagnosticsStateRecovering {
@@ -444,16 +473,16 @@ func TestDiagnosticsRecordsRecoveryTimeOnTransitionToSettled(t *testing.T) {
 		general:       tcSharedRewriteSettled,
 		bypassRuleSet: tcSharedRewriteSettled,
 	})
-	if diagnostics := inbound.Diagnostics(); diagnostics.LastRecoveryAt != nil {
-		t.Fatalf("LastRecoveryAt = %v, want nil before any failure ever happened", diagnostics.LastRecoveryAt)
+	if diagnostics := inbound.Diagnostics(); diagnostics.Recovery.LastRecoveryAt != nil {
+		t.Fatalf("LastRecoveryAt = %v, want nil before any failure ever happened", diagnostics.Recovery.LastRecoveryAt)
 	}
 	inbound.recordTCUpdateOutcome(tcUpdateOutcome{
 		sharedRewrite: tcSharedRewriteSettled,
 		general:       tcSharedRewriteRecoverable,
 		bypassRuleSet: tcSharedRewriteSettled,
 	})
-	if diagnostics := inbound.Diagnostics(); diagnostics.LastRecoveryAt != nil {
-		t.Fatalf("LastRecoveryAt = %v, want nil while still failing", diagnostics.LastRecoveryAt)
+	if diagnostics := inbound.Diagnostics(); diagnostics.Recovery.LastRecoveryAt != nil {
+		t.Fatalf("LastRecoveryAt = %v, want nil while still failing", diagnostics.Recovery.LastRecoveryAt)
 	}
 	before := time.Now()
 	inbound.recordTCUpdateOutcome(tcUpdateOutcome{
@@ -462,11 +491,11 @@ func TestDiagnosticsRecordsRecoveryTimeOnTransitionToSettled(t *testing.T) {
 		bypassRuleSet: tcSharedRewriteSettled,
 	})
 	diagnostics := inbound.Diagnostics()
-	if diagnostics.LastRecoveryAt == nil {
+	if diagnostics.Recovery.LastRecoveryAt == nil {
 		t.Fatal("LastRecoveryAt = nil, want set after a Recoverable -> Settled transition")
 	}
-	if diagnostics.LastRecoveryAt.Before(before) {
-		t.Fatalf("LastRecoveryAt = %v, want at or after %v", diagnostics.LastRecoveryAt, before)
+	if diagnostics.Recovery.LastRecoveryAt.Before(before) {
+		t.Fatalf("LastRecoveryAt = %v, want at or after %v", diagnostics.Recovery.LastRecoveryAt, before)
 	}
 }
 
@@ -480,7 +509,7 @@ func TestDiagnosticsRecordsRecoveryTimeOnTransitionToSettled(t *testing.T) {
 // triggers either) fell all the way through to State=normal, exactly the
 // state an operator would least expect for a backend that has given up.
 func TestDiagnosticsReportsNeedsAttentionWhenUnrecoverable(t *testing.T) {
-	inbound := &Inbound{sharedEnabled: true, sharedDataPlane: sharedDataPlanePacketRewrite, udpTimeout: time.Minute}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(false, "", true, sharedDataPlanePacketRewrite), udpTimeout: time.Minute}
 	shared := newSharedRewrite(inbound, option.EBPFSharedOptions{})
 	shared.setDataPlane(&testSharedKernelRuntime{
 		attachments: []commonEBPF.AttachmentInfo{{
@@ -497,7 +526,7 @@ func TestDiagnosticsReportsNeedsAttentionWhenUnrecoverable(t *testing.T) {
 		bypassRuleSet: tcSharedRewriteSettled,
 	})
 	diagnostics := inbound.Diagnostics()
-	if !diagnostics.RecoveryUnrecoverable {
+	if !diagnostics.Recovery.Unrecoverable {
 		t.Fatal("RecoveryUnrecoverable = false, want true with an Unrecoverable shared-rewrite outcome")
 	}
 	if diagnostics.State != EBPFDiagnosticsStateNeedsAttention {
@@ -512,7 +541,7 @@ func TestDiagnosticsIncludesBypassRuleSetRecovery(t *testing.T) {
 		general:       tcSharedRewriteSettled,
 		bypassRuleSet: tcSharedRewriteRecoverable,
 	})
-	if diagnostics := inbound.Diagnostics(); !diagnostics.RecoveryPending {
+	if diagnostics := inbound.Diagnostics(); !diagnostics.Recovery.Pending {
 		t.Fatal("RecoveryPending = false with a recoverable bypass_rule_set update")
 	}
 	inbound.recordTCUpdateOutcome(tcUpdateOutcome{
@@ -521,7 +550,7 @@ func TestDiagnosticsIncludesBypassRuleSetRecovery(t *testing.T) {
 		bypassRuleSet: tcSharedRewriteUnrecoverable,
 	})
 	diagnostics := inbound.Diagnostics()
-	if !diagnostics.RecoveryUnrecoverable || diagnostics.State != EBPFDiagnosticsStateNeedsAttention {
+	if !diagnostics.Recovery.Unrecoverable || diagnostics.State != EBPFDiagnosticsStateNeedsAttention {
 		t.Fatalf("unrecoverable bypass_rule_set diagnostics = %+v", diagnostics)
 	}
 }
@@ -545,7 +574,7 @@ func TestDiagnosticsUnrecoverableSurvivesAnUnknownRound(t *testing.T) {
 		bypassRuleSet: tcSharedRewriteSettled,
 	})
 	diagnostics := inbound.Diagnostics()
-	if !diagnostics.RecoveryUnrecoverable {
+	if !diagnostics.Recovery.Unrecoverable {
 		t.Fatal("RecoveryUnrecoverable = false after an Unknown round, want the prior Unrecoverable result preserved")
 	}
 	if diagnostics.State != EBPFDiagnosticsStateNeedsAttention {
@@ -565,8 +594,8 @@ func TestDiagnosticsUDPSessionCountIncludesSharedPacketRewriteClients(t *testing
 	})
 
 	diagnostics := inbound.Diagnostics()
-	if diagnostics.UDPSessionCount != 1 {
-		t.Fatalf("UDPSessionCount = %d, want 1 with one live shared packet-rewrite UDP client and no local clients", diagnostics.UDPSessionCount)
+	if diagnostics.UDP.SessionCount != 1 {
+		t.Fatalf("UDPSessionCount = %d, want 1 with one live shared packet-rewrite UDP client and no local clients", diagnostics.UDP.SessionCount)
 	}
 }
 
@@ -577,7 +606,7 @@ func TestDiagnosticsReportsNeedsAttentionWhenBypassRuleSetIsInconsistent(t *test
 	inbound := &Inbound{}
 	inbound.localBypassRules.inconsistent = true
 	diagnostics := inbound.Diagnostics()
-	if diagnostics.LocalBypassRuleSet.Consistent {
+	if diagnostics.Local.BypassRuleSet.Consistent {
 		t.Fatal("LocalBypassRuleSet.Consistent = true, want false")
 	}
 	if diagnostics.State != EBPFDiagnosticsStateNeedsAttention {
@@ -593,8 +622,8 @@ func TestDiagnosticsLastErrorPicksTheMostRecentAcrossCategories(t *testing.T) {
 	inbound.interfaceWarnings.topology.record(time.Now().Add(-time.Minute), "older: topology issue")
 	inbound.policyWarnings.record(time.Now(), "newer: policy issue")
 	diagnostics := inbound.Diagnostics()
-	if !strings.Contains(diagnostics.LastError, "newer: policy issue") {
-		t.Fatalf("LastError = %q, want the more recent policy warning", diagnostics.LastError)
+	if !strings.Contains(diagnostics.Recovery.LastError, "newer: policy issue") {
+		t.Fatalf("LastError = %q, want the more recent policy warning", diagnostics.Recovery.LastError)
 	}
 }
 
@@ -605,8 +634,8 @@ func TestDiagnosticsLastErrorIncludesSharedRewriteWarnings(t *testing.T) {
 	shared.udpWarnings.originalDestination.record(time.Now(), "newer: shared UDP issue")
 	inbound.setSharedRewrite(shared)
 	diagnostics := inbound.Diagnostics()
-	if diagnostics.LastError != "newer: shared UDP issue" {
-		t.Fatalf("LastError = %q, want the shared packet-rewrite warning", diagnostics.LastError)
+	if diagnostics.Recovery.LastError != "newer: shared UDP issue" {
+		t.Fatalf("LastError = %q, want the shared packet-rewrite warning", diagnostics.Recovery.LastError)
 	}
 }
 
@@ -614,7 +643,7 @@ func TestDiagnosticsLastErrorIncludesSharedRewriteWarnings(t *testing.T) {
 // produces valid, complete JSON matching the struct's fields -- not just
 // that it doesn't panic.
 func TestDiagnosticsWriteJSONRoundTrips(t *testing.T) {
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	diagnostics := inbound.Diagnostics()
 	var buffer bytes.Buffer
 	if err := diagnostics.WriteJSON(&buffer); err != nil {
@@ -631,7 +660,7 @@ func TestDiagnosticsWriteJSONRoundTrips(t *testing.T) {
 
 // TestDiagnosticsWriteTextIncludesTheKeyFields covers the text-only fields.
 func TestDiagnosticsWriteTextIncludesTheKeyFields(t *testing.T) {
-	inbound := &Inbound{localEnabled: true, localDataPlane: localDataPlaneSocketAssign}
+	inbound := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
 	diagnostics := inbound.Diagnostics()
 	var buffer bytes.Buffer
 	if err := diagnostics.WriteText(&buffer); err != nil {
@@ -656,9 +685,9 @@ func TestDiagnosticsWriteTextIncludesTheKeyFields(t *testing.T) {
 	if strings.Contains(text, "Cgroup UDP recovery:") {
 		t.Fatalf("non-cgroup text output includes cgroup recovery state; got:\n%s", text)
 	}
-	diagnostics.LocalDataPlane = localDataPlaneCgroup
-	diagnostics.CgroupRecoveryRingbufDrops = 2
-	diagnostics.CgroupRecoveryQueueOverflows = 3
+	diagnostics.Local.DataPlane = localDataPlaneCgroup
+	diagnostics.Recovery.CgroupRingbufDrops = 2
+	diagnostics.Recovery.CgroupQueueOverflows = 3
 	buffer.Reset()
 	if err := diagnostics.WriteText(&buffer); err != nil {
 		t.Fatalf("WriteText cgroup: %v", err)
@@ -673,8 +702,7 @@ func TestDiagnosticsWriteTextIncludesTheKeyFields(t *testing.T) {
 func TestLogStartupSummaryNamesEachRequiredFact(t *testing.T) {
 	logger := &captureLogger{}
 	inbound := &Inbound{
-		localEnabled:    true,
-		localDataPlane:  localDataPlaneSocketAssign,
+		dataPlanes:      newDataPlanePlan(true, localDataPlaneSocketAssign, false, ""),
 		fakeIPICMPReply: true,
 		logger:          logger,
 	}
@@ -698,8 +726,7 @@ func TestLogStartupSummaryNamesEachRequiredFact(t *testing.T) {
 func TestLogStartupSummaryReportsAnActualAttachmentAndItsFakeIPICMPCoverage(t *testing.T) {
 	logger := &captureLogger{}
 	inbound := &Inbound{
-		localEnabled:    true,
-		localDataPlane:  localDataPlaneSocketAssign,
+		dataPlanes:      newDataPlanePlan(true, localDataPlaneSocketAssign, false, ""),
 		fakeIPICMPReply: true,
 		logger:          logger,
 	}

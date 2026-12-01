@@ -135,7 +135,7 @@ func (s *sharedRewrite) sharedRewriteReady(attachments []string) {
 	s.lifecycleAccess.RLock()
 	defer s.lifecycleAccess.RUnlock()
 	dataPlane := s.dataPlaneInstance()
-	if dataPlane == nil || !dataPlane.IsEnabled() {
+	if dataPlane == nil || !dataPlane.State().Enabled {
 		return
 	}
 	s.startFlowJanitor()

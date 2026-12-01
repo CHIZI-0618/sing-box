@@ -22,11 +22,11 @@ func (d EBPFDiagnostics) WriteText(w io.Writer) error {
 		fmt.Sprintf("Tag: %s", d.Tag),
 		fmt.Sprintf("State: %s", d.State),
 	}
-	if d.LocalEnabled {
-		lines = append(lines, fmt.Sprintf("Local data plane: %s", d.LocalDataPlane))
+	if d.Local.Enabled {
+		lines = append(lines, fmt.Sprintf("Local data plane: %s", d.Local.DataPlane))
 	}
-	if d.SharedEnabled {
-		lines = append(lines, fmt.Sprintf("Shared data plane: %s", d.SharedDataPlane))
+	if d.Shared.Enabled {
+		lines = append(lines, fmt.Sprintf("Shared data plane: %s", d.Shared.DataPlane))
 	}
 	if len(d.WaitingRoles) > 0 {
 		lines = append(lines, fmt.Sprintf("Waiting paths: %s", strings.Join(d.WaitingRoles, ", ")))
@@ -34,17 +34,17 @@ func (d EBPFDiagnostics) WriteText(w io.Writer) error {
 	if len(d.WaitingInterfaces) > 0 {
 		lines = append(lines, fmt.Sprintf("Waiting interfaces: %s", strings.Join(d.WaitingInterfaces, ", ")))
 	}
-	if d.TCBackendMode != "" {
-		if d.TCNetworkNamespace != "" {
-			lines = append(lines, "TC socket namespace: "+d.TCNetworkNamespace)
+	if d.TC.BackendMode != "" {
+		if d.TC.NetworkNamespace != "" {
+			lines = append(lines, "TC socket namespace: "+d.TC.NetworkNamespace)
 		}
 		lines = append(lines, fmt.Sprintf(
 			"TC runtime: backend=%s listener=%s attachment=%s delivery=%s#%d mark=%d table=%d priority=%d slot=%d attachments=%d retired_attachments=%d retired_deliveries=%d health=%s generation=%d",
-			d.TCBackendMode, d.TCListenerLookupMode, d.TCAttachmentMode,
-			d.TCDeliveryInterface, d.TCDeliveryInterfaceIndex, d.TCRoutingMark,
-			d.TCRoutingTable, d.TCRoutingPriority, d.TCRoutingSlot, d.TCAttachmentCount,
-			d.TCRetiredAttachmentCount, d.TCRetiredDeliveryCount, d.TCHealthStatus,
-			d.TCNetworkGeneration,
+			d.TC.BackendMode, d.TC.ListenerLookupMode, d.TC.AttachmentMode,
+			d.TC.DeliveryInterface, d.TC.DeliveryInterfaceIndex, d.TC.RoutingMark,
+			d.TC.RoutingTable, d.TC.RoutingPriority, d.TC.RoutingSlot, d.TC.AttachmentCount,
+			d.TC.RetiredAttachmentCount, d.TC.RetiredDeliveryCount, d.TC.HealthStatus,
+			d.TC.NetworkGeneration,
 		))
 	}
 	lines = append(lines, fmt.Sprintf("FakeIP ICMP reply: %t", d.FakeIPICMPReply))
@@ -63,38 +63,38 @@ func (d EBPFDiagnostics) WriteText(w io.Writer) error {
 			))
 		}
 	}
-	lines = append(lines, fmt.Sprintf("Recovery pending: %t", d.RecoveryPending))
-	if d.RecoveryUnrecoverable {
+	lines = append(lines, fmt.Sprintf("Recovery pending: %t", d.Recovery.Pending))
+	if d.Recovery.Unrecoverable {
 		lines = append(lines, "Recovery unrecoverable: true")
 	}
-	if d.LastRecoveryAt != nil {
-		lines = append(lines, fmt.Sprintf("Last recovery: %s", d.LastRecoveryAt.Format(time.RFC3339)))
+	if d.Recovery.LastRecoveryAt != nil {
+		lines = append(lines, fmt.Sprintf("Last recovery: %s", d.Recovery.LastRecoveryAt.Format(time.RFC3339)))
 	}
-	if d.LastError != "" {
-		lines = append(lines, fmt.Sprintf("Last error (%s): %s", d.LastErrorAt.Format(time.RFC3339), d.LastError))
+	if d.Recovery.LastError != "" {
+		lines = append(lines, fmt.Sprintf("Last error (%s): %s", d.Recovery.LastErrorAt.Format(time.RFC3339), d.Recovery.LastError))
 	}
-	lines = append(lines, fmt.Sprintf("local.bypass_rule_set: consistent=%t pending=%t version=%d", d.LocalBypassRuleSet.Consistent, d.LocalBypassRuleSet.Pending, d.LocalBypassRuleSet.PolicyVersion))
-	lines = append(lines, fmt.Sprintf("shared.bypass_rule_set: consistent=%t pending=%t version=%d", d.SharedBypassRuleSet.Consistent, d.SharedBypassRuleSet.Pending, d.SharedBypassRuleSet.PolicyVersion))
-	lines = append(lines, fmt.Sprintf("policy_epoch: local=%d/%d shared=%d/%d converged=%t", d.PolicyEpoch.LocalConfirmed, d.PolicyEpoch.LocalExpected, d.PolicyEpoch.SharedConfirmed, d.PolicyEpoch.SharedExpected, d.PolicyEpoch.Converged))
-	lines = append(lines, fmt.Sprintf("UDP sessions: %d", d.UDPSessionCount))
+	lines = append(lines, fmt.Sprintf("local.bypass_rule_set: consistent=%t pending=%t version=%d", d.Local.BypassRuleSet.Consistent, d.Local.BypassRuleSet.Pending, d.Local.BypassRuleSet.PolicyVersion))
+	lines = append(lines, fmt.Sprintf("shared.bypass_rule_set: consistent=%t pending=%t version=%d", d.Shared.BypassRuleSet.Consistent, d.Shared.BypassRuleSet.Pending, d.Shared.BypassRuleSet.PolicyVersion))
+	lines = append(lines, fmt.Sprintf("policy_epoch: local=%d/%d shared=%d/%d converged=%t", d.Policy.Epoch.LocalConfirmed, d.Policy.Epoch.LocalExpected, d.Policy.Epoch.SharedConfirmed, d.Policy.Epoch.SharedExpected, d.Policy.Epoch.Converged))
+	lines = append(lines, fmt.Sprintf("UDP sessions: %d", d.UDP.SessionCount))
 	lines = append(lines, fmt.Sprintf(
 		"UDP NAT: active=%d created=%d capacity_evictions=%d queue_drops=%d socket_release_events=%d socket_release_matched=%d pending_release_capacity_rejected=%d redirect_admission_failures=%d udp_token_admission_failures=%d udp_token_reverse_failures=%d udp_peer_admission_failures=%d tcp_peer_admission_failures=%d udp_recovery_admission_failures=%d",
-		d.UDPNAT.ActiveSessions, d.UDPNAT.CreatedSessions, d.UDPNAT.CapacityEvictions, d.UDPNAT.QueueDrops,
-		d.UDPNAT.SocketReleaseEvents, d.UDPNAT.SocketReleaseMatched,
-		d.UDPNAT.PendingReleaseCapacityRejected,
-		d.UDPNAT.RedirectAdmissionFailures, d.UDPNAT.UDPTokenAdmissionFailures,
-		d.UDPNAT.UDPTokenReverseFailures, d.UDPNAT.UDPPeerAdmissionFailures,
-		d.UDPNAT.TCPPeerAdmissionFailures, d.UDPNAT.UDPRecoveryAdmissionFailures,
+		d.UDP.NAT.ActiveSessions, d.UDP.NAT.CreatedSessions, d.UDP.NAT.CapacityEvictions, d.UDP.NAT.QueueDrops,
+		d.UDP.NAT.SocketReleaseEvents, d.UDP.NAT.SocketReleaseMatched,
+		d.UDP.NAT.PendingReleaseCapacityRejected,
+		d.UDP.NAT.RedirectAdmissionFailures, d.UDP.NAT.UDPTokenAdmissionFailures,
+		d.UDP.NAT.UDPTokenReverseFailures, d.UDP.NAT.UDPPeerAdmissionFailures,
+		d.UDP.NAT.TCPPeerAdmissionFailures, d.UDP.NAT.UDPRecoveryAdmissionFailures,
 	))
-	if d.LocalDataPlane == "cgroup" {
+	if d.Local.DataPlane == "cgroup" {
 		lines = append(lines, fmt.Sprintf(
 			"Cgroup UDP recovery: kernel_ringbuf_drops=%d userspace_queue_overflows=%d",
-			d.CgroupRecoveryRingbufDrops, d.CgroupRecoveryQueueOverflows,
+			d.Recovery.CgroupRingbufDrops, d.Recovery.CgroupQueueOverflows,
 		))
 	}
 	lines = append(lines, fmt.Sprintf(
 		"UDP reply sockets: count=%d peak=%d evicted=%d capacity_rejected=%d",
-		d.UDPReplySockets.Count, d.UDPReplySockets.Peak, d.UDPReplySockets.Evicted, d.UDPReplySockets.CapacityRejected,
+		d.UDP.ReplySockets.Count, d.UDP.ReplySockets.Peak, d.UDP.ReplySockets.Evicted, d.UDP.ReplySockets.CapacityRejected,
 	))
 	lines = append(lines, fmt.Sprintf(
 		"Counters: assignment_lookup_failures=%d tc_socket_lookup_failures=%d tc_sk_assign_failures=%d tc_assignment_update_failures=%d tc_return_update_failures=%d tc_return_conflicts=%d tc_return_lookup_failures=%d tc_local_fragment_passes=%d tc_shared_fragment_passes=%d token_reservation_failures=%d rewrite_failures=%d "+
@@ -142,11 +142,11 @@ func (i *Inbound) logStartupSummaryLocked() {
 	diagnostics := i.diagnosticsLocked()
 
 	paths := make([]string, 0, 2)
-	if diagnostics.LocalEnabled {
-		paths = append(paths, "local="+diagnostics.LocalDataPlane)
+	if diagnostics.Local.Enabled {
+		paths = append(paths, "local="+diagnostics.Local.DataPlane)
 	}
-	if diagnostics.SharedEnabled {
-		paths = append(paths, "shared="+diagnostics.SharedDataPlane)
+	if diagnostics.Shared.Enabled {
+		paths = append(paths, "shared="+diagnostics.Shared.DataPlane)
 	}
 	if paths == nil {
 		paths = []string{}

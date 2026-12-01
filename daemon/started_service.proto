@@ -874,107 +874,135 @@ message EBPFSelfBypassFallbackAttempt {
 }
 
 message EBPFInboundDiagnostics {
-  reserved 1;
+  reserved 1, 5 to 8, 11 to 24, 26 to 59, 62 to 72, 74 to 108;
+  string instanceID = 109;
   int64 observedAt = 2;
   string tag = 3;
   string state = 4;
-  bool localEnabled = 5;
-  string localDataPlane = 6;
-  bool sharedEnabled = 7;
-  string sharedDataPlane = 8;
+  EBPFPathDiagnostics local = 111;
+  EBPFPathDiagnostics shared = 112;
+  EBPFSelfBypassDiagnostics selfBypass = 113;
+  EBPFTCStatus tc = 114;
+  EBPFUDPStatus udp = 115;
+  EBPFRecoveryStatus recovery = 116;
+  EBPFPolicyStatus policy = 117;
   bool fakeIPICMPReply = 9;
-  repeated EBPFAttachmentDiagnostics attachments = 10;
-  string lastError = 11;
-  optional int64 lastErrorAt = 12;
-  optional int64 lastRecoveryAt = 13;
-  bool recoveryPending = 14;
-  bool recoveryUnrecoverable = 15;
-  optional int64 nextRetryAt = 16;
-  int64 udpSessionCount = 23;
-  EBPFUDPReplySocketDiagnostics udpReplySockets = 24;
-  EBPFCounters counters = 25;
-  EBPFUDPNATDiagnostics udpNAT = 26;
-  EBPFBypassRuleSetDiagnostics localBypassRuleSet = 27;
-  EBPFBypassRuleSetDiagnostics sharedBypassRuleSet = 28;
-  string localCgroupAttachMode = 29;
-  string localUdpCleanupMode = 30;
-  string localUdpUserspaceCleanupMode = 31;
-  string localUdpStorageMode = 32;
-  string localUdpTimeMode = 33;
-  string tcBackendMode = 34;
-  string tcListenerLookupMode = 35;
-  string tcAttachmentMode = 36;
-  string tcDeliveryInterface = 37;
-  int32 tcDeliveryInterfaceIndex = 38;
-  uint32 tcRoutingMark = 39;
-  int32 tcRoutingTable = 40;
-  int32 tcRoutingPriority = 41;
-  int32 tcAttachmentCount = 42;
-  int32 tcRetiredAttachmentCount = 43;
-  int32 tcRetiredDeliveryCount = 44;
-  bool tcRequiresRebuild = 45;
-  string tcHealthStatus = 46;
-  optional int64 tcLastHealthCheckAt = 47;
-  optional int64 tcLastReconcileAt = 48;
-  uint64 tcNetworkGeneration = 49;
-  string localUdpState = 50;
-  string localUdpRecoveryMode = 51;
-  string localUdpMapPressure = 52;
-  uint32 localUdpNetworkGeneration = 53;
-  EBPFPolicyEpochDiagnostics policyEpoch = 54;
-  reserved 55, 56;
-  reserved "localSelfBypassMode", "localSelfBypassCleanupMode";
-  bool localUdpReleaseObserver = 57;
-  string localUdpReleaseFallbackReason = 58;
-  string localUdpReleaseProgram = 59;
   repeated string waitingRoles = 60;
   repeated string waitingInterfaces = 61;
-  uint64 tcAssignmentSweepEntries = 62;
-  uint64 tcAssignmentSweepCapacity = 63;
-  bool tcAssignmentSweepPressure = 64;
-  uint64 tcAssignmentSweepRuns = 65;
-  uint64 tcAssignmentSweepPartial = 66;
-  optional int64 tcAssignmentSweepLastAt = 67;
-  optional int64 tcAssignmentSweepPartialAt = 68;
-  uint64 cgroupRecoveryQueueOverflows = 69;
-  optional int64 cgroupRecoveryQueueOverflowAt = 70;
-  string tcAssignmentSweepFailure = 71;
-  string tcNetworkNamespace = 72;
-  EBPFKernelRuntimeDiagnostics kernelRuntime = 73;
-  uint64 tcReturnSweepEntries = 74;
-  uint64 tcReturnSweepCapacity = 75;
-  uint64 tcReturnSweepScanned = 76;
-  uint64 tcReturnSweepRemoved = 77;
-  bool tcAssignmentSweepUsageKnown = 78;
-  bool tcReturnSweepUsageKnown = 79;
-  string tcAssignmentSweepFailureMap = 80;
-  int32 tcRoutingSlot = 81;
-  uint64 tcAssignmentSweepMissing = 82;
-  uint64 tcAssignmentSweepSuperseded = 83;
-  uint64 tcAssignmentSweepInFlight = 84;
-  reserved 85;
-  string localSelfBypassFallbackReason = 86;
-  reserved 87 to 91;
-  reserved "localSelfBypassOwner", "localSelfBypassMetadata";
-  string localSelfBypassDecision = 92;
-  string localSelfBypassProducer = 93;
-  string localSelfBypassVisibility = 94;
-  string localSelfBypassCleanup = 95;
-  string localSelfBypassReclaim = 96;
-  string localSelfBypassAttachment = 97;
-  uint64 localSelfBypassReclaimAttempts = 98;
-  uint64 localSelfBypassReclaimedSockets = 99;
-  uint64 localSelfBypassReclaimFailures = 100;
-  optional int64 localSelfBypassReclaimLastAt = 101;
-  uint64 localSelfBypassStorageFailures = 102;
-  uint64 localSelfBypassCookieFallbacks = 103;
-  uint64 cgroupRecoveryRingbufDrops = 104;
-  string currentIssue = 105;
-  uint64 tcAssignmentSampledPeak = 106;
-  uint64 tcReturnSampledPeak = 107;
-  repeated EBPFSelfBypassFallbackAttempt localSelfBypassFallbackAttempts = 108;
-  string instanceID = 109;
+  repeated EBPFAttachmentDiagnostics attachments = 10;
+  EBPFCounters counters = 25;
   repeated EBPFCounterSample counterSamples = 110;
+  EBPFKernelRuntimeDiagnostics kernelRuntime = 73;
+}
+
+message EBPFPathDiagnostics {
+  bool enabled = 1;
+  string dataPlane = 2;
+  string cgroupAttachMode = 3;
+  EBPFBypassRuleSetDiagnostics bypassRuleSet = 4;
+}
+
+message EBPFSelfBypassDiagnostics {
+  string decision = 1;
+  string producer = 2;
+  string visibility = 3;
+  string cleanup = 4;
+  string reclaim = 5;
+  string attachment = 6;
+  string fallbackReason = 7;
+  uint64 reclaimAttempts = 8;
+  uint64 reclaimedSockets = 9;
+  uint64 reclaimFailures = 10;
+  optional int64 reclaimLastAt = 11;
+  uint64 storageFailures = 12;
+  uint64 cookieFallbacks = 13;
+  repeated EBPFSelfBypassFallbackAttempt fallbackAttempts = 14;
+}
+
+message EBPFTCStatus {
+  string backendMode = 1;
+  string listenerLookupMode = 2;
+  string attachmentMode = 3;
+  string deliveryInterface = 4;
+  int32 deliveryInterfaceIndex = 5;
+  string networkNamespace = 6;
+  uint32 routingMark = 7;
+  int32 routingTable = 8;
+  int32 routingPriority = 9;
+  int32 routingSlot = 10;
+  int32 attachmentCount = 11;
+  int32 retiredAttachmentCount = 12;
+  int32 retiredDeliveryCount = 13;
+  bool requiresRebuild = 14;
+  string healthStatus = 15;
+  optional int64 lastHealthCheckAt = 16;
+  optional int64 lastReconcileAt = 17;
+  uint64 networkGeneration = 18;
+  EBPFTCAssignmentStatus assignment = 19;
+  EBPFTCReturnStatus returns = 20;
+}
+
+message EBPFTCAssignmentStatus {
+  bool usageKnown = 1;
+  uint64 entries = 2;
+  uint64 capacity = 3;
+  uint64 sampledPeak = 4;
+  bool pressure = 5;
+  uint64 runs = 6;
+  uint64 partial = 7;
+  uint64 scanned = 8;
+  uint64 removed = 9;
+  uint64 missing = 10;
+  uint64 superseded = 11;
+  uint64 inFlight = 12;
+  bool complete = 13;
+  string failure = 14;
+  string failureMap = 15;
+  optional int64 lastAt = 16;
+  optional int64 partialAt = 17;
+}
+
+message EBPFTCReturnStatus {
+  bool usageKnown = 1;
+  uint64 entries = 2;
+  uint64 capacity = 3;
+  uint64 sampledPeak = 4;
+  uint64 scanned = 5;
+  uint64 removed = 6;
+}
+
+message EBPFUDPStatus {
+  int64 sessionCount = 1;
+  string cleanupMode = 2;
+  string userspaceCleanupMode = 3;
+  string storageMode = 4;
+  string timeMode = 5;
+  string state = 6;
+  string recoveryMode = 7;
+  string mapPressure = 8;
+  uint32 networkGeneration = 9;
+  bool releaseObserver = 10;
+  string releaseFallbackReason = 11;
+  string releaseProgram = 12;
+  EBPFUDPNATDiagnostics nat = 13;
+  EBPFUDPReplySocketDiagnostics replySockets = 14;
+}
+
+message EBPFRecoveryStatus {
+  string lastError = 1;
+  string currentIssue = 2;
+  optional int64 lastErrorAt = 3;
+  optional int64 lastRecoveryAt = 4;
+  bool pending = 5;
+  bool unrecoverable = 6;
+  optional int64 nextRetryAt = 7;
+  uint64 cgroupRingbufDrops = 8;
+  uint64 cgroupQueueOverflows = 9;
+  optional int64 cgroupQueueOverflowAt = 10;
+}
+
+message EBPFPolicyStatus {
+  EBPFPolicyEpochDiagnostics epoch = 1;
 }
 
 message EBPFCounterSample {

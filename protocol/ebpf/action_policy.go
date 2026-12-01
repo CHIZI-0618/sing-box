@@ -176,7 +176,7 @@ func (i *Inbound) compileActionPolicy() (commonEBPF.CompiledPolicy, error) {
 // Configured eBPF bypass rule-sets are included even while empty because they
 // may publish pass CIDRs after a runtime refresh.
 func (i *Inbound) fakeIPPrefixesForScope(shared bool) (netip.Prefix, netip.Prefix) {
-	if (shared && !i.sharedEnabled) || (!shared && !i.localEnabled) ||
+	if (shared && !i.dataPlanes.sharedEnabled()) || (!shared && !i.dataPlanes.localEnabled()) ||
 		(!i.fakeIPIPv4Prefix.IsValid() && !i.fakeIPIPv6Prefix.IsValid()) ||
 		!i.fakeIPForceInterceptRequired(shared) {
 		return netip.Prefix{}, netip.Prefix{}
