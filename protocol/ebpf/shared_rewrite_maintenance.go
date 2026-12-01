@@ -46,8 +46,8 @@ func (s *sharedRewrite) runFlowJanitor(ctx context.Context, done chan<- struct{}
 	tcJob := newMaintenanceJob(dataPlaneMaintenanceSchedule)
 	flowJob := newMaintenanceJob(dataPlaneMaintenanceSchedule)
 	defer func() {
-		tcJob.stop()
-		flowJob.stop()
+		tcJob.Stop()
+		flowJob.Stop()
 	}()
 	tcMaintenancePending := false
 	var releaseTimer *time.Timer
@@ -91,7 +91,7 @@ func (s *sharedRewrite) runFlowJanitor(ctx context.Context, done chan<- struct{}
 			flowWake = backend.TCPFlowWake()
 		}
 		var tcWake <-chan struct{}
-		if tcJob.channel() == nil {
+		if tcJob.Channel() == nil {
 			tcWake = s.inbound.tcAssignmentWake
 		}
 		sweepRequested := false
@@ -115,24 +115,24 @@ func (s *sharedRewrite) runFlowJanitor(ctx context.Context, done chan<- struct{}
 			tcMaintenancePending = true
 			// Kernel-only allocations do not appear in KnownFlowUsage and may
 			// never produce a userspace wake. Keep a bounded orphan watchdog.
-			sweepRequested = flowJob.channel() == nil
-		case <-tcJob.channel():
-			tcJob.acknowledge()
+			sweepRequested = flowJob.Channel() == nil
+		case <-tcJob.Channel():
+			tcJob.Acknowledge()
 			tcMaintenancePending = true
 		case <-releaseTimerChannel:
-		case <-flowJob.channel():
-			flowJob.acknowledge()
+		case <-flowJob.Channel():
+			flowJob.Acknowledge()
 			sweepRequested = true
 		}
 		if tcMaintenancePending {
-			s.inbound.maintainTCAssignments(&tcJob)
+			s.inbound.maintainTCAssignments(tcJob)
 			tcMaintenancePending = false
 		}
 		if backend == nil {
 			continue
 		}
 		now := time.Now()
-		if sweepRequested && !flowJob.ready(now) {
+		if sweepRequested && !flowJob.Ready(now) {
 			sweepRequested = false
 		}
 		if !sweepRequested {
@@ -172,7 +172,7 @@ func (s *sharedRewrite) runFlowJanitor(ctx context.Context, done chan<- struct{}
 		} else {
 			scanInProgress = !result.Complete
 			if !result.Complete {
-				flowJob.finish(time.Now(), false, pressure, nil)
+				flowJob.Finish(time.Now(), false, pressure, nil)
 				continue
 			}
 			entered, exited := false, false
@@ -198,7 +198,7 @@ func (s *sharedRewrite) runFlowJanitor(ctx context.Context, done chan<- struct{}
 				}))
 			}
 		}
-		flowJob.finish(time.Now(), result.Complete, pressure, err)
+		flowJob.Finish(time.Now(), result.Complete, pressure, err)
 	}
 }
 

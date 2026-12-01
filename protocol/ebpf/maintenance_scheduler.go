@@ -19,32 +19,13 @@ var dataPlaneMaintenanceSchedule = ebpfRuntime.MaintenanceSchedule{
 	MaxFailures:  maintenanceMaxFailures,
 }
 
-type maintenanceJob struct {
-	runtime *ebpfRuntime.MaintenanceJob
-}
+// Keep the scheduling state in sing-ebpf. This alias leaves the consumer
+// package responsible only for choosing the schedule and interpreting the
+// result; it does not duplicate timer, retry, or pressure state here.
+type maintenanceJob = ebpfRuntime.MaintenanceJob
 
-func newMaintenanceJob(config ebpfRuntime.MaintenanceSchedule) maintenanceJob {
-	return maintenanceJob{runtime: ebpfRuntime.NewMaintenanceJob(config)}
-}
-
-func (j *maintenanceJob) channel() <-chan time.Time {
-	return j.runtime.Channel()
-}
-
-func (j *maintenanceJob) acknowledge() {
-	j.runtime.Acknowledge()
-}
-
-func (j *maintenanceJob) ready(now time.Time) bool {
-	return j.runtime.Ready(now)
-}
-
-func (j *maintenanceJob) finish(now time.Time, complete, pressure bool, err error) {
-	j.runtime.Finish(now, complete, pressure, err)
-}
-
-func (j *maintenanceJob) stop() {
-	j.runtime.Stop()
+func newMaintenanceJob(config ebpfRuntime.MaintenanceSchedule) *maintenanceJob {
+	return ebpfRuntime.NewMaintenanceJob(config)
 }
 
 func updateMapPressure(

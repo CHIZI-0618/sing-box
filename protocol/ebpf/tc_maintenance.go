@@ -19,11 +19,11 @@ const (
 )
 
 func (i *Inbound) maintainTCAssignments(job *maintenanceJob) {
-	if !job.ready(time.Now()) {
+	if !job.Ready(time.Now()) {
 		return
 	}
 	complete, err := i.sweepTCAssignmentMaintenance()
-	job.finish(time.Now(), complete, i.tcAssignmentSweepPressure.Load(), err)
+	job.Finish(time.Now(), complete, i.tcAssignmentSweepPressure.Load(), err)
 }
 
 // startTCAssignmentJanitor owns the TC assignment side of the same bounded
@@ -77,19 +77,19 @@ func (i *Inbound) runTCAssignmentJanitor(ctx context.Context, done chan<- struct
 		// Leave one wake queued during a cooldown/continuation instead of
 		// waking this goroutine and resetting its timer for every UDP packet.
 		var wake <-chan struct{}
-		if job.channel() == nil {
+		if job.Channel() == nil {
 			wake = i.tcAssignmentWake
 		}
 		select {
 		case <-ctx.Done():
-			job.stop()
+			job.Stop()
 			return
 		case <-wake:
 		case <-ticker.C:
-		case <-job.channel():
-			job.acknowledge()
+		case <-job.Channel():
+			job.Acknowledge()
 		}
-		i.maintainTCAssignments(&job)
+		i.maintainTCAssignments(job)
 	}
 }
 
