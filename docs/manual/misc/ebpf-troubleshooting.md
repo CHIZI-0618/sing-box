@@ -144,7 +144,12 @@ positively identified sing-box state.
 
 ### Interpreting `sing-box api ebpf`
 
-Schema 21 separates lightweight status from deep inspection. Use
+Schema 30 groups runtime state into `local`, `shared`, `selfBypass`, `tc`, `udp`,
+`recovery`, and `policy`. Clients and servers must use the same schema; missing
+groups do not mean disabled features or zero counters. Field paths below use
+the API's JSON names. Standalone diagnostic output uses snake_case field names.
+
+Lightweight status is separate from deep inspection. Use
 `sing-box api ebpf --deep` or the dashboard's **Inspect owned maps** action.
 Each inbound has its own `kernelRuntime`; the top-level section is a
 de-duplicated union, not an inbound's health. Deep snapshots are request-driven
@@ -152,17 +157,17 @@ and cached for up to five seconds.
 
 Assignment and return-route occupancy are separate. Unknown/partial usage is
 not zero; the last complete count is historical until another full scan.
-`tcAssignmentSweepFailureMap` identifies the failing map.
+`tc.assignment.failureMap` identifies the failing map.
 `not_applicable` maps do not contribute pressure. Configured policy capacity
 is not runtime saturation. Return publication failures, conflicting owners
 and missing routes have separate counters; compare deltas, not lifetime totals.
 
-`currentIssue` reports an outstanding runtime condition. `lastError` and
-`lastErrorAt` retain the most recent warning after recovery and do not prove
+`recovery.currentIssue` reports an outstanding runtime condition. `recovery.lastError` and
+`recovery.lastErrorAt` retain the most recent warning after recovery and do not prove
 that the condition is still active. The dashboard displays these as history.
 Changing between lightweight and deep collection is not a recovery event.
 
-`tcAssignmentSampledPeak` and `tcReturnSampledPeak` are lifetime maxima of
+`tc.assignment.sampledPeak` and `tc.returns.sampledPeak` are lifetime maxima of
 known occupancy samples from existing maintenance scans. They do not add a
 scan and may miss brief peaks. They are not continuous high-water marks.
 
@@ -189,32 +194,32 @@ The top-level state is an operational summary:
 | --- | --- | --- |
 | `normal` | Every configured path is attached and no recovery is pending. | Compare counters before and after one controlled flow. |
 | `waiting_for_interface` | A configured TC path has no eligible interface. | Check default/downstream interface selection; this is not itself a failed recovery. |
-| `recovering` | A retry is scheduled after a recoverable topology or policy failure. | Preserve `last_error`, `next_retry_at`, and a later snapshot. |
+| `recovering` | A retry is scheduled after a recoverable topology or policy failure. | Preserve `recovery.lastError`, `recovery.nextRetryAt`, and a later snapshot. |
 | `needs_attention` | Reconciliation or policy rollback cannot safely continue. | Preserve diagnostics, then restart the inbound to rebuild state. |
 
 Read attachment entries as the source of truth for the mechanism actually in
 use. A configured path without a corresponding attachment may legitimately be
 waiting for an interface; a cgroup attachment has no network-interface filter.
 
-For local `cgroup`, an empty `local_cgroup_attach_mode` with state
+For local `cgroup`, an empty `local.cgroupAttachMode` with state
 `needs_attention` means that the cgroup backend is absent or closed; it is not
 a request to wait for a network interface. For local `socket_assign`,
 `waiting_for_interface` still means that no eligible default interface is
 currently attached.
 
 For local cgroup, also record the effective runtime fields returned by the API:
-`local_cgroup_attach_mode` (`link_create`, `legacy_multi`,
-`legacy_exclusive`, or `mixed`), `local_udp_cleanup_mode`,
-`local_udp_userspace_cleanup_mode`, `local_udp_storage_mode`, and
-`local_udp_time_mode`. These describe the path actually selected after vendor
+`local.cgroupAttachMode` (`link_create`, `legacy_multi`,
+`legacy_exclusive`, or `mixed`), `udp.cleanupMode`,
+`udp.userspaceCleanupMode`, `udp.storageMode`, and
+`udp.timeMode`. These describe the path actually selected after vendor
 kernel and security-policy fallbacks; they are not capability guesses.
 
-`local_udp_storage_mode` is `socket_storage` when the cgroup backend can bind
+`udp.storageMode` is `socket_storage` when the cgroup backend can bind
 connected TCP/UDP peer state to `BPF_MAP_TYPE_SK_STORAGE` and the socket-release
 hook is active. On kernels without both capabilities it is `lru`; this is the
 bounded compatibility path.
 
-When local socket assignment or shared `socket_assign` is enabled, the API also reports `tc_*`
+When local socket assignment or shared `socket_assign` is enabled, the API also reports `tc`
 runtime fields: the effective `tcx`/`clsact`/`mixed` attachment mechanism,
 `sockmap`/`direct` TCP listener lookup, delivery interface and ifindex, policy
 the routing mark/table/priority and TC routing slot, active and retired resource counts, health state,

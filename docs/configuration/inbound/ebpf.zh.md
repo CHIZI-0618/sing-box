@@ -344,26 +344,30 @@ listener 查找、delivery 接口、策略路由值、活动/待回收资源数�
 以及在受管网络切换边界递增的网络代数。
 
 local 自绕过诊断分别报告 decision、producer、visibility、cleanup、reclaim 与 attachment。
-local cgroup 优先使用 `local_self_bypass_decision_backend=direct_tgid`，无需按 socket
+local cgroup 优先使用 `selfBypass.decision=direct_tgid`，无需按 socket
 记录或清理；直接对象无法加载时，local cgroup 使用 cookie 回退。local socket assignment
 优先尝试 `sk_storage` visibility，并保留 cookie shadow；实际 TC storage 对象无法加载时，
 visibility 回退为 `cookie_hash`。producer 为 `cgroup_sock_create`、`cgroup_addr` 或
 `userspace_control`，cleanup 为 `sk_storage`、`socket_release` 或
 `userspace_unregister`。
 attachment 为 `bpf_link`、`legacy_attach`、`mixed` 或 `none`；
-`local_self_bypass_fallback_reason` 说明能力或对象加载回退原因。
-`local_self_bypass_reclaim_backend=proc_fd_reclaim` 仅表示 map 满时的有界恢复，尝试次数、
+`selfBypass.fallbackReason` 说明能力或对象加载回退原因。
+`selfBypass.reclaim=proc_fd_reclaim` 仅表示 map 满时的有界恢复，尝试次数、
 回收 socket 数、失败数和最近执行时间由独立字段报告；用户空间 storage 写入失败和
 cookie 回退也有独立诊断计数。实现不使用 `SO_MARK`，避免与
 Android `netd`、策略路由和防火墙 mark
 冲突；当 cgroup hook 不可用时，会回退到用户空间 socket-cookie map。
 
-运行态诊断区分 `currentIssue` 与历史警告，并复用已有扫描报告 assignment 和回程路由
+运行态诊断区分 `recovery.currentIssue` 与历史警告，并复用已有扫描报告 assignment 和回程路由
 的采样峰值。深度 map 检查包含内存分配方式、占用统计适用性及共享 socket metadata
 分类。自绕过回退记录说明候选路径的选择过程，实际生效路径仍以 backend 字段为准。
 
 诊断响应在顶层携带 `schemaVersion`，即使当前没有运行中的 eBPF 入站也会返回。客户端
 应以该字段作为整份响应的版本。
+
+Schema 30 按职责将字段分为 `local`、`shared`、`selfBypass`、`tc`（含 `assignment`
+和 `returns`）、`udp`、`recovery` 以及 `policy`。API 客户端、dashboard 和服务端需要
+同步更新。这只改变诊断 API，不改变入站配置或流量策略。
 
 具体命令和计数解释见 [eBPF 问题排查](/zh/manual/misc/ebpf-troubleshooting/)。
 

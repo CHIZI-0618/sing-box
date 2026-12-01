@@ -121,12 +121,16 @@ assignment 记录。记录可能已被另一个 reader 消费、在网络切换�
 
 ### 解读 `sing-box api ebpf`
 
-Schema 21 将轻量状态与深度检查分开。用 `sing-box api ebpf --deep` 或 dashboard
+Schema 30 将运行状态分为 `local`、`shared`、`selfBypass`、`tc`、`udp`、`recovery`
+和 `policy`。客户端与服务端需要使用相同的 schema；缺失分组不表示功能未启用或计数为零。
+下文使用 API JSON 字段路径，独立诊断输出使用 snake_case 字段名。
+
+轻量状态与深度检查分开。用 `sing-box api ebpf --deep` 或 dashboard
 的“深度检查所属 Map”枚举内核资源。每个 inbound 有自己的 `kernelRuntime`，
 顶层仅为去重汇总，不能把它的压力归到所有 inbound。深度快照按需读取，最多缓存 5 秒。
 
 assignment 与返程 map 占用分别报告；未知/未完成扫描不等于零，上一次完整计数只代表
-历史状态。`tcAssignmentSweepFailureMap` 标明扫描失败的 map。`not_applicable`
+历史状态。`tc.assignment.failureMap` 标明扫描失败的 map。`not_applicable`
 不参与压力计算；策略 map 的配置容量不代表运行时饱和。返程写入失败、所有权冲突和
 查询失败分别计数，应比较增量，而非把累计历史错误持续视为新故障。
 
@@ -136,42 +140,43 @@ assignment 与返程 map 占用分别报告；未知/未完成扫描不等于零
 | --- | --- | --- |
 | `normal` | 所有已配置路径均已挂载，且没有待处理恢复。 | 对一次受控流量比较前后计数。 |
 | `waiting_for_interface` | 已配置 TC 路径，但当前没有合适接口。 | 检查默认/下游接口选择；这本身不是恢复失败。 |
-| `recovering` | 拓扑或策略错误仍可恢复，已安排重试。 | 保存 `last_error`、`next_retry_at` 和稍后的第二份快照。 |
+| `recovering` | 拓扑或策略错误仍可恢复，已安排重试。 | 保存 `recovery.lastError`、`recovery.nextRetryAt` 和稍后的第二份快照。 |
 | `needs_attention` | 协调或策略回滚无法安全继续。 | 保存诊断，然后重启入站重建状态。 |
 
 attachment 列表是实际运行机制的准确信息。已配置路径没有对应 attachment 时，可能只是
 等待接口；cgroup attachment 本来就不存在网络接口 filter。
 
-对于 local `cgroup`，如果 `local_cgroup_attach_mode` 为空且状态为
+对于 local `cgroup`，如果 `local.cgroupAttachMode` 为空且状态为
 `needs_attention`，表示 cgroup backend 缺失或已关闭，不是等待网络接口。只有 local
 `socket_assign` 在没有可用默认接口时才应报告 `waiting_for_interface`。
 
-local cgroup 还应记录 API 返回的实际运行字段：`local_cgroup_attach_mode`
+local cgroup 还应记录 API 返回的实际运行字段：`local.cgroupAttachMode`
 （`link_create`、`legacy_multi`、`legacy_exclusive` 或 `mixed`）、
-`local_udp_cleanup_mode`、`local_udp_userspace_cleanup_mode`、
-`local_udp_storage_mode` 和 `local_udp_time_mode`。这些字段表示厂商内核或安全策略
+`udp.cleanupMode`、`udp.userspaceCleanupMode`、
+`udp.storageMode` 和 `udp.timeMode`。这些字段表示厂商内核或安全策略
 触发回退后真正选中的路径，不是能力猜测。
 
 当内核同时支持 `BPF_MAP_TYPE_SK_STORAGE` 和 socket-release hook 时，
-`local_udp_storage_mode` 会显示为 `socket_storage`，连接 TCP/UDP 的 peer
+`udp.storageMode` 会显示为 `socket_storage`，连接 TCP/UDP 的 peer
 状态随 socket 生命周期保存；不具备这两项能力时显示 `lru`，使用受配置容量限制的兼容路径。
 
-local socket assignment 或 shared `socket_assign` 启用时，API 还会返回 `tc_*` 运行态字段：实际
+local socket assignment 或 shared `socket_assign` 启用时，API 还会返回 `tc` 运行态字段：实际
 `tcx`/`clsact`/`mixed` 挂载机制、TCP listener 的 `sockmap`/`direct` 查找方式、delivery
 接口及其 ifindex、策略路由 mark/table/priority 与 TC 路由槽位、活动和待回收资源数量、健康状态、最近
 health check/reconcile 时间以及网络代数。它们来自运行中的资源快照，不是按内核版本推测；
-`tc_network_generation` 在受管网络切换时递增，可用于把切换前后的连接和计数分开分析。
+`tc.networkGeneration` 在受管网络切换时递增，可用于把切换前后的连接和计数分开分析。
 这些字段不会触发逐包统计、map 全量扫描或新的后台定时器。
 
 当多个 sing-ebpf runtime 共享同一接口时，`attachments[].slot` 和
 `tc_routing_slot` 用于区分实例持有的 TC attachment 与策略路由分配。它们只用于诊断，
 不是稳定的配置值，重启后可能被重新分配。
 
-`currentIssue` 表示尚未解决的运行态问题。`lastError` 和 `lastErrorAt` 会在恢复后保留
+`recovery.currentIssue` 表示尚未解决的运行态问题。`recovery.lastError` 和
+`recovery.lastErrorAt` 会在恢复后保留
 最近一次警告，不代表故障仍在持续；dashboard 将其作为历史信息展示。切换轻量与深度
 采集不会产生恢复事件。
 
-`tcAssignmentSampledPeak` 和 `tcReturnSampledPeak` 是已有维护扫描中有效占用采样的
+`tc.assignment.sampledPeak` 和 `tc.returns.sampledPeak` 是已有维护扫描中有效占用采样的
 生命周期最大值，不会增加扫描，也可能遗漏瞬时峰值，不能视为连续记录的真实峰值。
 
 map 的 `allocationMode` 区分动态分配与预分配容量，不是精确的内存字节估算。
