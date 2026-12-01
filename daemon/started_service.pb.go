@@ -9791,6 +9791,8 @@ type EBPFUDPNATDiagnostics struct {
 	UdpPeerAdmissionFailures       uint64                 `protobuf:"varint,12,opt,name=udpPeerAdmissionFailures,proto3" json:"udpPeerAdmissionFailures,omitempty"`
 	TcpPeerAdmissionFailures       uint64                 `protobuf:"varint,13,opt,name=tcpPeerAdmissionFailures,proto3" json:"tcpPeerAdmissionFailures,omitempty"`
 	UdpRecoveryAdmissionFailures   uint64                 `protobuf:"varint,14,opt,name=udpRecoveryAdmissionFailures,proto3" json:"udpRecoveryAdmissionFailures,omitempty"`
+	SendBusyDrops                  uint64                 `protobuf:"varint,15,opt,name=sendBusyDrops,proto3" json:"sendBusyDrops,omitempty"`
+	SendTooLargeDrops              uint64                 `protobuf:"varint,16,opt,name=sendTooLargeDrops,proto3" json:"sendTooLargeDrops,omitempty"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
 }
@@ -9912,6 +9914,20 @@ func (x *EBPFUDPNATDiagnostics) GetTcpPeerAdmissionFailures() uint64 {
 func (x *EBPFUDPNATDiagnostics) GetUdpRecoveryAdmissionFailures() uint64 {
 	if x != nil {
 		return x.UdpRecoveryAdmissionFailures
+	}
+	return 0
+}
+
+func (x *EBPFUDPNATDiagnostics) GetSendBusyDrops() uint64 {
+	if x != nil {
+		return x.SendBusyDrops
+	}
+	return 0
+}
+
+func (x *EBPFUDPNATDiagnostics) GetSendTooLargeDrops() uint64 {
+	if x != nil {
+		return x.SendTooLargeDrops
 	}
 	return 0
 }
@@ -10883,7 +10899,7 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x1aprocessOwnerUpdateFailures\x18\x1b \x01(\x04R\x1aprocessOwnerUpdateFailures\x12D\n" +
 	"\x1dprocessMetadataUpdateFailures\x18\x1c \x01(\x04R\x1dprocessMetadataUpdateFailuresJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
-	"\x10\v\"\xf7\x05\n" +
+	"\x10\v\"\xcb\x06\n" +
 	"\x15EBPFUDPNATDiagnostics\x12&\n" +
 	"\x0eactiveSessions\x18\x01 \x01(\x03R\x0eactiveSessions\x12(\n" +
 	"\x0fcreatedSessions\x18\x02 \x01(\x04R\x0fcreatedSessions\x12,\n" +
@@ -10900,7 +10916,9 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x17udpTokenReverseFailures\x18\v \x01(\x04R\x17udpTokenReverseFailures\x12:\n" +
 	"\x18udpPeerAdmissionFailures\x18\f \x01(\x04R\x18udpPeerAdmissionFailures\x12:\n" +
 	"\x18tcpPeerAdmissionFailures\x18\r \x01(\x04R\x18tcpPeerAdmissionFailures\x12B\n" +
-	"\x1cudpRecoveryAdmissionFailures\x18\x0e \x01(\x04R\x1cudpRecoveryAdmissionFailuresJ\x04\b\b\x10\tR\x18releaseNotificationDrops\"\xda\x01\n" +
+	"\x1cudpRecoveryAdmissionFailures\x18\x0e \x01(\x04R\x1cudpRecoveryAdmissionFailures\x12$\n" +
+	"\rsendBusyDrops\x18\x0f \x01(\x04R\rsendBusyDrops\x12,\n" +
+	"\x11sendTooLargeDrops\x18\x10 \x01(\x04R\x11sendTooLargeDropsJ\x04\b\b\x10\tR\x18releaseNotificationDrops\"\xda\x01\n" +
 	"\x1aEBPFPolicyEpochDiagnostics\x12&\n" +
 	"\x0elocalConfirmed\x18\x01 \x01(\x04R\x0elocalConfirmed\x12$\n" +
 	"\rlocalExpected\x18\x02 \x01(\x04R\rlocalExpected\x12(\n" +
