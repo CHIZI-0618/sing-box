@@ -50,10 +50,7 @@ func (i *Inbound) newTCConnection(
 		return
 	}
 	onClose = N.AppendClose(onClose, N.OnceClose(func(error) { returnHandle.Release() }))
-	metadata.Inbound = i.Tag()
-	metadata.InboundType = i.Type()
-	metadata.Source = M.SocksaddrFromNetIP(source)
-	metadata.Destination = M.SocksaddrFromNetIP(destination)
+	metadata = i.routeMetadata(metadata, M.SocksaddrFromNetIP(source), M.SocksaddrFromNetIP(destination))
 	metadata.ProcessInfo = i.lookupProcessInfo(assignment.SocketCookie)
 	if assignment.Path == commonEBPF.TCPathShared && assignment.SourceMACValid != 0 {
 		metadata.SourceMACAddress = net.HardwareAddr(assignment.SourceMAC[:])

@@ -43,10 +43,7 @@ func (s *sharedRewrite) NewConnection(ctx context.Context, conn net.Conn, metada
 		conn.Close()
 		return
 	}
-	metadata.Inbound = s.inbound.Tag()
-	metadata.InboundType = s.inbound.Type()
-	metadata.Source = M.SocksaddrFromNetIP(client)
-	metadata.Destination = M.SocksaddrFromNetIP(original.Destination)
+	metadata = s.inbound.routeMetadata(metadata, M.SocksaddrFromNetIP(client), M.SocksaddrFromNetIP(original.Destination))
 	metadata.SourceMACAddress = original.SourceMAC
 	onClose = N.AppendClose(onClose, func(error) {
 		s.releaseFlow(flow)
@@ -131,12 +128,7 @@ func (s *sharedRewrite) NewOOBPacketBatch(buffers []*buf.Buffer, oobs [][]byte, 
 }
 
 func (s *sharedRewrite) NewPacketConnectionEx(ctx context.Context, conn N.PacketConn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
-	metadata := adapter.InboundContext{
-		Inbound:     s.inbound.Tag(),
-		InboundType: s.inbound.Type(),
-		Source:      source,
-		Destination: destination,
-	}
+	metadata := s.inbound.routeMetadata(adapter.InboundContext{}, source, destination)
 	key, keyLoaded := udpSessionKeyFromContext(ctx)
 	if clientState, loaded := s.sharedUDPClientTable.load(key); keyLoaded && loaded {
 		metadata.SourceMACAddress = clientState.sourceMACAddress()
