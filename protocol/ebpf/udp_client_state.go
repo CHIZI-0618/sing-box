@@ -16,12 +16,12 @@ import (
 )
 
 const (
-	udpClientShardCount = 16
+	udpClientShardCount = udpSessionShardCount
 	udpReplyAliasLimit  = 64
 )
 
 type udpClientTable struct {
-	clientShards     [udpClientShardCount]udpClientShard
+	sessions         udpSessionRegistry[*udpClientState]
 	redirectAccess   sync.RWMutex
 	redirectSessions map[udpRedirectSessionKey]udpClientReference
 }
@@ -29,11 +29,6 @@ type udpClientTable struct {
 type udpClientReference struct {
 	key   udpSessionKey
 	state *udpClientState
-}
-
-type udpClientShard struct {
-	access  sync.RWMutex
-	clients map[udpSessionKey]*udpClientState
 }
 
 type udpRedirectSessionKey struct {
@@ -104,32 +99,18 @@ type udpSessionCleanup struct {
 }
 
 func (t *udpClientTable) load(key udpSessionKey) (*udpClientState, bool) {
-	shard := t.clientShard(key)
-	shard.access.RLock()
-	state, loaded := shard.clients[key]
-	shard.access.RUnlock()
-	return state, loaded
+	return t.sessions.load(key)
 }
 
 func (t *udpClientTable) loadOrCreate(key udpSessionKey) *udpClientState {
-	if state, loaded := t.load(key); loaded {
-		return state
-	}
-	shard := t.clientShard(key)
-	shard.access.Lock()
-	defer shard.access.Unlock()
-	if state, loaded := shard.clients[key]; loaded {
-		return state
-	}
-	if shard.clients == nil {
-		shard.clients = make(map[udpSessionKey]*udpClientState)
-	}
-	state := &udpClientState{
+	return t.sessions.loadOrCreate(key, newUDPClientState)
+}
+
+func newUDPClientState() *udpClientState {
+	return &udpClientState{
 		bindings:        make(map[netip.AddrPort]udpRedirectBinding),
 		cgroupOriginals: make(map[netip.Addr]commonEBPF.OriginalDestination),
 	}
-	shard.clients[key] = state
-	return state
 }
 
 func (t *udpClientTable) cachedCgroupOriginal(client netip.AddrPort, redirectAddress netip.Addr) (udpSessionKey, commonEBPF.OriginalDestination, bool) {
@@ -171,36 +152,32 @@ func (t *udpClientTable) setCgroupBinding(key udpSessionKey, original commonEBPF
 }
 
 func (t *udpClientTable) setCgroupReplyBinding(key udpSessionKey, expected *udpClientState, destination netip.AddrPort, redirectAddress netip.Addr) bool {
-	shard := t.clientShard(key)
-	shard.access.RLock()
-	defer shard.access.RUnlock()
-	if shard.clients[key] != expected {
-		return false
-	}
-	expected.access.Lock()
-	defer expected.access.Unlock()
-	if expected.closed || expected.replyAliasCount >= udpReplyAliasLimit {
-		return false
-	}
-	expected.cgroupOriginals[redirectAddress] = commonEBPF.OriginalDestination{Destination: destination}
-	expected.cgroupDataPlane = true
-	expected.bindings[destination] = udpRedirectBinding{
-		replyAlias:      true,
-		redirectAddress: redirectAddress,
-		packetInfo:      sourcePacketInfo(redirectAddress),
-	}
-	expected.replyAliasCount++
-	t.redirectAccess.Lock()
-	if t.redirectSessions == nil {
-		t.redirectSessions = make(map[udpRedirectSessionKey]udpClientReference)
-	}
-	t.redirectSessions[udpRedirectSessionKey{client: key.Source, address: redirectAddress}] = udpClientReference{key: key, state: expected}
-	t.redirectAccess.Unlock()
-	return true
+	return t.sessions.withCurrent(key, expected, func() bool {
+		expected.access.Lock()
+		defer expected.access.Unlock()
+		if expected.closed || expected.replyAliasCount >= udpReplyAliasLimit {
+			return false
+		}
+		expected.cgroupOriginals[redirectAddress] = commonEBPF.OriginalDestination{Destination: destination}
+		expected.cgroupDataPlane = true
+		expected.bindings[destination] = udpRedirectBinding{
+			replyAlias:      true,
+			redirectAddress: redirectAddress,
+			packetInfo:      sourcePacketInfo(redirectAddress),
+		}
+		expected.replyAliasCount++
+		t.redirectAccess.Lock()
+		if t.redirectSessions == nil {
+			t.redirectSessions = make(map[udpRedirectSessionKey]udpClientReference)
+		}
+		t.redirectSessions[udpRedirectSessionKey{client: key.Source, address: redirectAddress}] = udpClientReference{key: key, state: expected}
+		t.redirectAccess.Unlock()
+		return true
+	})
 }
 
-func (t *udpClientTable) clientShard(key udpSessionKey) *udpClientShard {
-	return &t.clientShards[shardIndexForAddrPort(key.Source, udpClientShardCount)]
+func (t *udpClientTable) clientShard(key udpSessionKey) *udpSessionShard[*udpClientState] {
+	return t.sessions.shard(key)
 }
 
 // claimNATState gives a new NAT connection an independent state generation.
@@ -209,16 +186,17 @@ func (t *udpClientTable) clientShard(key udpSessionKey) *udpClientShard {
 // session's bindings. The old pointer remains addressable by its cleanup,
 // while the shard now points at the new generation.
 func (t *udpClientTable) claimNATState(key udpSessionKey) *udpClientState {
-	shard := t.clientShard(key)
-	shard.access.Lock()
-	defer shard.access.Unlock()
-	if state, loaded := shard.clients[key]; loaded {
+	return t.sessions.claim(key, func() *udpClientState {
+		state := newUDPClientState()
+		state.natOwned = true
+		return state
+	}, func(state *udpClientState) (*udpClientState, bool) {
 		state.access.Lock()
 		owned := state.natOwned && !state.closed
 		if !owned {
 			state.natOwned = true
 			state.access.Unlock()
-			return state
+			return state, false
 		}
 		newState := &udpClientState{
 			natOwned:        true,
@@ -234,7 +212,8 @@ func (t *udpClientTable) claimNATState(key udpSessionKey) *udpClientState {
 		state.cgroupOriginals = make(map[netip.Addr]commonEBPF.OriginalDestination)
 		state.replyAliasCount = 0
 		state.access.Unlock()
-		shard.clients[key] = newState
+		return newState, true
+	}, func(state, newState *udpClientState) {
 		t.redirectAccess.Lock()
 		for redirectKey, reference := range t.redirectSessions {
 			if reference.key == key && reference.state == state {
@@ -242,18 +221,7 @@ func (t *udpClientTable) claimNATState(key udpSessionKey) *udpClientState {
 			}
 		}
 		t.redirectAccess.Unlock()
-		return newState
-	}
-	if shard.clients == nil {
-		shard.clients = make(map[udpSessionKey]*udpClientState)
-	}
-	state := &udpClientState{
-		natOwned:        true,
-		bindings:        make(map[netip.AddrPort]udpRedirectBinding),
-		cgroupOriginals: make(map[netip.Addr]commonEBPF.OriginalDestination),
-	}
-	shard.clients[key] = state
-	return state
+	})
 }
 
 // shardIndexForAddrPort distributes addr:port pairs across shardCount (a
@@ -294,14 +262,7 @@ func shardIndexForAddrPort(addrPort netip.AddrPort, shardCount int) int {
 // instant -- adequate for a diagnostics counter, not for anything that would
 // act on the exact number.
 func (t *udpClientTable) count() int {
-	total := 0
-	for index := range t.clientShards {
-		shard := &t.clientShards[index]
-		shard.access.RLock()
-		total += len(shard.clients)
-		shard.access.RUnlock()
-	}
-	return total
+	return t.sessions.count()
 }
 
 func (t *udpClientTable) setDirectBinding(
@@ -351,26 +312,22 @@ func (t *udpClientTable) setDirectReplyBinding(
 	expected *udpClientState,
 	destination netip.AddrPort,
 ) bool {
-	shard := t.clientShard(key)
-	shard.access.RLock()
-	defer shard.access.RUnlock()
-	if shard.clients[key] != expected {
-		return false
-	}
-	expected.access.Lock()
-	defer expected.access.Unlock()
-	if expected.closed {
-		return false
-	}
-	if _, loaded := expected.bindings[destination]; loaded {
+	return t.sessions.withCurrent(key, expected, func() bool {
+		expected.access.Lock()
+		defer expected.access.Unlock()
+		if expected.closed {
+			return false
+		}
+		if _, loaded := expected.bindings[destination]; loaded {
+			return true
+		}
+		if expected.replyAliasCount >= udpReplyAliasLimit {
+			return false
+		}
+		expected.bindings[destination] = udpRedirectBinding{replyAlias: true}
+		expected.replyAliasCount++
 		return true
-	}
-	if expected.replyAliasCount >= udpReplyAliasLimit {
-		return false
-	}
-	expected.bindings[destination] = udpRedirectBinding{replyAlias: true}
-	expected.replyAliasCount++
-	return true
+	})
 }
 
 func (t *udpClientTable) delete(key udpSessionKey, expected *udpClientState) []netip.Addr {
@@ -378,12 +335,14 @@ func (t *udpClientTable) delete(key udpSessionKey, expected *udpClientState) []n
 }
 
 func (t *udpClientTable) deleteWithCleanup(key udpSessionKey, expected *udpClientState) udpSessionCleanup {
-	shard := t.clientShard(key)
-	shard.access.Lock()
-	defer shard.access.Unlock()
-	if shard.clients[key] == expected {
-		delete(shard.clients, key)
-	}
+	var cleanup udpSessionCleanup
+	t.sessions.remove(key, expected, func() {
+		cleanup = t.retireState(key, expected)
+	})
+	return cleanup
+}
+
+func (t *udpClientTable) retireState(key udpSessionKey, expected *udpClientState) udpSessionCleanup {
 	expected.access.Lock()
 	redirects := make([]netip.Addr, 0, len(expected.cgroupOriginals))
 	for address := range expected.cgroupOriginals {

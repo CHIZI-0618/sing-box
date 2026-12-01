@@ -334,7 +334,7 @@ func TestUDPReplySocketPoolShardsSpreadAcrossDestinationPort(t *testing.T) {
 // matter how many client addresses are actually in play.
 func TestUDPClientTableShardsSpreadAcrossClientAddress(t *testing.T) {
 	var table udpClientTable
-	counts := make(map[*udpClientShard]int)
+	counts := make(map[*udpSessionShard[*udpClientState]]int)
 	for i := 0; i < 256; i++ {
 		client := netip.AddrPortFrom(
 			netip.AddrFrom4([4]byte{192, 168, byte(i >> 8), byte(i)}),

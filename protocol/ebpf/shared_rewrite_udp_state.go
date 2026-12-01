@@ -12,7 +12,7 @@ import (
 )
 
 type sharedUDPClientTable struct {
-	clientShards       [sharedUDPClientShardCount]sharedUDPClientShard
+	sessions           udpSessionRegistry[*sharedUDPClientState]
 	redirectAccess     sync.Mutex
 	redirectReferences map[sharedUDPRedirectReference]uint32
 	redirectSessions   map[sharedUDPRedirectReference]sharedUDPClientReference
@@ -21,13 +21,6 @@ type sharedUDPClientTable struct {
 type sharedUDPClientReference struct {
 	key   udpSessionKey
 	state *sharedUDPClientState
-}
-
-const sharedUDPClientShardCount = 16
-
-type sharedUDPClientShard struct {
-	access  sync.RWMutex
-	clients map[udpSessionKey]*sharedUDPClientState
 }
 
 type sharedUDPClientState struct {
@@ -69,81 +62,44 @@ type sharedUDPOriginalDestination struct {
 
 const sharedUDPReplyAliasLimit = 64
 
-// count reports the number of tracked shared packet-rewrite UDP clients,
-// for diagnostics -- udpClientTable.count()'s counterpart for the local/TC
-// client table, which Diagnostics' own UDPSessionCount previously reported
-// alone: a shared.data_plane: packet_rewrite inbound with no local role at
-// all keeps its live UDP clients exclusively in this table, so
-// UDPSessionCount always read 0 for it regardless of how many clients were
-// actually active. Like udpClientTable.count(), this locks each shard in
-// turn rather than all at once, so it is a point-in-time estimate under
-// concurrent traffic, not a value consistent with any single instant.
+// count samples shards independently, like the local/TC client table.
 func (t *sharedUDPClientTable) count() int {
-	total := 0
-	for index := range t.clientShards {
-		shard := &t.clientShards[index]
-		shard.access.RLock()
-		total += len(shard.clients)
-		shard.access.RUnlock()
-	}
-	return total
+	return t.sessions.count()
 }
 
 func (t *sharedUDPClientTable) load(key udpSessionKey) (*sharedUDPClientState, bool) {
-	shard := t.clientShard(key)
-	shard.access.RLock()
-	clientState, loaded := shard.clients[key]
-	shard.access.RUnlock()
-	return clientState, loaded
+	return t.sessions.load(key)
 }
 
 func (t *sharedUDPClientTable) current(key udpSessionKey, expectedState *sharedUDPClientState) bool {
-	clientState, loaded := t.load(key)
-	return loaded && clientState == expectedState
+	return t.sessions.current(key, expectedState)
 }
 
 func (t *sharedUDPClientTable) loadOrCreate(key udpSessionKey) *sharedUDPClientState {
-	if clientState, loaded := t.load(key); loaded {
-		return clientState
-	}
-	shard := t.clientShard(key)
-	shard.access.Lock()
-	defer shard.access.Unlock()
-	return shard.loadOrCreateLocked(key)
+	return t.sessions.loadOrCreate(key, newSharedUDPClientState)
 }
 
-func (s *sharedUDPClientShard) loadOrCreateLocked(key udpSessionKey) *sharedUDPClientState {
-	if clientState, loaded := s.clients[key]; loaded {
-		return clientState
-	}
-	if s.clients == nil {
-		s.clients = make(map[udpSessionKey]*sharedUDPClientState)
-	}
-	clientState := &sharedUDPClientState{
+func newSharedUDPClientState() *sharedUDPClientState {
+	return &sharedUDPClientState{
 		bindings:  make(map[netip.AddrPort]sharedUDPRedirectBinding),
 		originals: make(map[netip.Addr]sharedUDPOriginalDestination),
 	}
-	s.clients[key] = clientState
-	return clientState
-}
-
-func (t *sharedUDPClientTable) clientShard(key udpSessionKey) *sharedUDPClientShard {
-	return &t.clientShards[shardIndexForAddrPort(key.Source, sharedUDPClientShardCount)]
 }
 
 // claimNATState starts a fresh generation when the same kernel-flow key is
 // reused before the previous NAT close callback has removed its state.
 func (t *sharedUDPClientTable) claimNATState(key udpSessionKey) *sharedUDPClientState {
-	shard := t.clientShard(key)
-	shard.access.Lock()
-	defer shard.access.Unlock()
-	if state, loaded := shard.clients[key]; loaded {
+	return t.sessions.claim(key, func() *sharedUDPClientState {
+		state := newSharedUDPClientState()
+		state.natOwned = true
+		return state
+	}, func(state *sharedUDPClientState) (*sharedUDPClientState, bool) {
 		state.access.Lock()
 		owned := state.natOwned
 		if !owned {
 			state.natOwned = true
 			state.access.Unlock()
-			return state
+			return state, false
 		}
 		newState := &sharedUDPClientState{
 			natOwned:             true,
@@ -160,7 +116,8 @@ func (t *sharedUDPClientTable) claimNATState(key udpSessionKey) *sharedUDPClient
 		state.replyAliasCount = 0
 		state.connectedBinding.Store(nil)
 		state.access.Unlock()
-		shard.clients[key] = newState
+		return newState, true
+	}, func(state, newState *sharedUDPClientState) {
 		t.redirectAccess.Lock()
 		for redirectKey, reference := range t.redirectSessions {
 			if reference.key == key && reference.state == state {
@@ -168,18 +125,7 @@ func (t *sharedUDPClientTable) claimNATState(key udpSessionKey) *sharedUDPClient
 			}
 		}
 		t.redirectAccess.Unlock()
-		return newState
-	}
-	if shard.clients == nil {
-		shard.clients = make(map[udpSessionKey]*sharedUDPClientState)
-	}
-	state := &sharedUDPClientState{
-		natOwned:  true,
-		bindings:  make(map[netip.AddrPort]sharedUDPRedirectBinding),
-		originals: make(map[netip.Addr]sharedUDPOriginalDestination),
-	}
-	shard.clients[key] = state
-	return state
+	})
 }
 
 func (t *sharedUDPClientTable) cachedOriginal(client netip.AddrPort, redirectAddress netip.Addr) (sharedUDPOriginalDestination, bool) {
@@ -303,13 +249,16 @@ func (t *sharedUDPClientTable) setExistingBindingState(
 	reference sharedUDPRedirectReference,
 	original sharedUDPOriginalDestination,
 ) ([]sharedUDPRedirectRelease, bool) {
-	shard := t.clientShard(key)
-	shard.access.RLock()
-	defer shard.access.RUnlock()
-	if shard.clients[key] != expectedState {
+	var released []sharedUDPRedirectRelease
+	var installed bool
+	current := t.sessions.withCurrent(key, expectedState, func() bool {
+		released, installed = t.setClientBinding(key, expectedState, redirectAddress, reference, original)
+		return true
+	})
+	if !current {
 		return nil, false
 	}
-	return t.setClientBinding(key, expectedState, redirectAddress, reference, original)
+	return released, installed
 }
 
 func (t *sharedUDPClientTable) setBindingState(
@@ -318,20 +267,11 @@ func (t *sharedUDPClientTable) setBindingState(
 	reference sharedUDPRedirectReference,
 	original sharedUDPOriginalDestination,
 ) ([]sharedUDPRedirectRelease, bool) {
-	shard := t.clientShard(key)
-	shard.access.RLock()
-	clientState, loaded := shard.clients[key]
-	if loaded {
-		released, installed := t.setClientBinding(key, clientState, redirectAddress, reference, original)
-		shard.access.RUnlock()
-		return released, installed
-	}
-	shard.access.RUnlock()
-
-	shard.access.Lock()
-	clientState = shard.loadOrCreateLocked(key)
-	released, installed := t.setClientBinding(key, clientState, redirectAddress, reference, original)
-	shard.access.Unlock()
+	var released []sharedUDPRedirectRelease
+	var installed bool
+	t.sessions.apply(key, newSharedUDPClientState, func(clientState *sharedUDPClientState) {
+		released, installed = t.setClientBinding(key, clientState, redirectAddress, reference, original)
+	})
 	return released, installed
 }
 
@@ -437,13 +377,14 @@ func (t *sharedUDPClientTable) deleteShared(key udpSessionKey, expectedState *sh
 }
 
 func (t *sharedUDPClientTable) deleteClient(key udpSessionKey, expectedState *sharedUDPClientState) []sharedUDPRedirectRelease {
-	shard := t.clientShard(key)
-	shard.access.Lock()
-	defer shard.access.Unlock()
-	if shard.clients[key] == expectedState {
-		delete(shard.clients, key)
-	}
+	var released []sharedUDPRedirectRelease
+	t.sessions.remove(key, expectedState, func() {
+		released = t.retireClient(key, expectedState)
+	})
+	return released
+}
 
+func (t *sharedUDPClientTable) retireClient(key udpSessionKey, expectedState *sharedUDPClientState) []sharedUDPRedirectRelease {
 	expectedState.access.Lock()
 	defer expectedState.access.Unlock()
 	t.redirectAccess.Lock()
