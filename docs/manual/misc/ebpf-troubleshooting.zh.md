@@ -121,9 +121,15 @@ assignment 记录。记录可能已被另一个 reader 消费、在网络切换�
 
 ### 解读 `sing-box api ebpf`
 
-Schema 30 将运行状态分为 `local`、`shared`、`selfBypass`、`tc`、`udp`、`recovery`
+Schema 31 将运行状态分为 `local`、`shared`、`selfBypass`、`tc`、`udp`、`recovery`
 和 `policy`。客户端与服务端需要使用相同的 schema；缺失分组不表示功能未启用或计数为零。
 下文使用 API JSON 字段路径，独立诊断输出使用 snake_case 字段名。
+
+`udp.nat.sendBusyDrops` 记录回包因 `ENOBUFS` 或 `ENOMEM` 丢弃的数量；
+`udp.nat.sendTooLargeDrops` 记录因 `EMSGSIZE` 丢弃的回包数量。
+它们与接收队列丢包、会话建立失败分别统计，剩余数据报和会话可以继续。
+应比较计数增量；持续增加时检查 MTU 或 socket 压力。
+上行活动或成功回包会刷新 NAT 空闲超时，全部发送失败不会使会话持续存活。
 
 轻量状态与深度检查分开。用 `sing-box api ebpf --deep` 或 dashboard
 的“深度检查所属 Map”枚举内核资源。每个 inbound 有自己的 `kernelRuntime`，

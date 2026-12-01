@@ -7,7 +7,7 @@ import (
 
 // EBPFDiagnosticsSchemaVersion versions the complete GetEBPFDiagnostics
 // response. It remains available even when no eBPF inbound is running.
-const EBPFDiagnosticsSchemaVersion = 30
+const EBPFDiagnosticsSchemaVersion = 31
 
 // EBPFDiagnosticsProvider exposes a running inbound's eBPF state to the
 // sing-box API without coupling the API service to the optional eBPF package.
@@ -239,6 +239,8 @@ type EBPFUDPNATDiagnostics struct {
 	CreatedSessions                uint64 `json:"created_sessions"`
 	CapacityEvictions              uint64 `json:"capacity_evictions"`
 	QueueDrops                     uint64 `json:"queue_drops"`
+	SendBusyDrops                  uint64 `json:"send_busy_drops"`
+	SendTooLargeDrops              uint64 `json:"send_too_large_drops"`
 	SocketReleaseEvents            uint64 `json:"socket_release_events"`
 	SocketReleaseMatched           uint64 `json:"socket_release_matched"`
 	PendingReleaseCapacityRejected uint64 `json:"pending_release_capacity_rejected"`

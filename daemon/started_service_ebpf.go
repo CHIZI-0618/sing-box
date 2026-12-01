@@ -139,6 +139,8 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 				UdpPeerAdmissionFailures:       source.UDP.NAT.UDPPeerAdmissionFailures,
 				TcpPeerAdmissionFailures:       source.UDP.NAT.TCPPeerAdmissionFailures,
 				UdpRecoveryAdmissionFailures:   source.UDP.NAT.UDPRecoveryAdmissionFailures,
+				SendBusyDrops:                  source.UDP.NAT.SendBusyDrops,
+				SendTooLargeDrops:              source.UDP.NAT.SendTooLargeDrops,
 			},
 			ReplySockets: &EBPFUDPReplySocketDiagnostics{
 				Count: source.UDP.ReplySockets.Count, Peak: source.UDP.ReplySockets.Peak,

@@ -152,6 +152,8 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 					CreatedSessions:      7,
 					CapacityEvictions:    1,
 					QueueDrops:           2,
+					SendBusyDrops:        11,
+					SendTooLargeDrops:    13,
 					SocketReleaseEvents:  5,
 					SocketReleaseMatched: 4,
 				},
@@ -242,6 +244,9 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 	}
 	if diagnostics.Udp.Nat == nil || diagnostics.Udp.Nat.ActiveSessions != 3 || diagnostics.Udp.Nat.CreatedSessions != 7 {
 		t.Fatalf("UDP NAT diagnostics = %+v", diagnostics.Udp.Nat)
+	}
+	if diagnostics.Udp.Nat.SendBusyDrops != 11 || diagnostics.Udp.Nat.SendTooLargeDrops != 13 {
+		t.Fatalf("UDP write drops lost: %+v", diagnostics.Udp.Nat)
 	}
 	if diagnostics.Recovery.CgroupRingbufDrops != 1 || diagnostics.Recovery.CgroupQueueOverflows != 2 {
 		t.Fatalf("cgroup recovery diagnostics = %+v", diagnostics)

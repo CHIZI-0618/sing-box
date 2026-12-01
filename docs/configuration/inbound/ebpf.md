@@ -409,7 +409,7 @@ The diagnostics response carries a response-level `schemaVersion`, including
 when no eBPF inbound is running. Clients should use that value to version the
 whole response.
 
-Schema 30 groups fields by responsibility: `local`, `shared`, `selfBypass`,
+Schema 31 groups fields by responsibility: `local`, `shared`, `selfBypass`,
 `tc` (including `assignment` and `returns`), `udp`, `recovery`, and `policy`.
 Update API clients and the dashboard together with the server. This changes
 the diagnostics API, not inbound configuration or traffic policy.

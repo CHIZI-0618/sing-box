@@ -12,6 +12,7 @@ import (
 
 	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/udpio"
 	"github.com/sagernet/sing/common/bufio"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -73,9 +74,17 @@ func (p *udpReplySocketPool) get(
 		if createErr != nil {
 			return nil, createErr
 		}
+		// sing's batch writer releases the whole batch on error and does not
+		// expose partial progress. Use the OOB sender without control data so
+		// reply congestion can discard one packet and preserve the suffix.
+		batchWriter, loaded := udpio.NewOOBPacketBatchWriter(socket, source.Addr().Is6())
+		var writer N.PacketBatchWriter = batchWriter
+		if !loaded {
+			writer = bufio.NewPacketBatchWriter(bufio.NewPacketConn(socket))
+		}
 		return &udpReplySocketEntry{
 			conn:    socket,
-			writer:  bufio.NewPacketBatchWriter(bufio.NewPacketConn(socket)),
+			writer:  writer,
 			cleanup: cleanup,
 		}, nil
 	})

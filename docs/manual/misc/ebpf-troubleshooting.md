@@ -144,10 +144,18 @@ positively identified sing-box state.
 
 ### Interpreting `sing-box api ebpf`
 
-Schema 30 groups runtime state into `local`, `shared`, `selfBypass`, `tc`, `udp`,
+Schema 31 groups runtime state into `local`, `shared`, `selfBypass`, `tc`, `udp`,
 `recovery`, and `policy`. Clients and servers must use the same schema; missing
 groups do not mean disabled features or zero counters. Field paths below use
 the API's JSON names. Standalone diagnostic output uses snake_case field names.
+
+`udp.nat.sendBusyDrops` counts reply datagrams dropped after `ENOBUFS` or
+`ENOMEM`; `udp.nat.sendTooLargeDrops` counts replies rejected with `EMSGSIZE`.
+These are packet losses, separate from receive queue drops and session setup
+failures. The remaining packets and session can continue. Compare counter
+deltas and check MTU or socket pressure if they keep increasing. Successful
+uplink or downlink activity refreshes the NAT idle timeout; wholly failed
+sends do not keep a session alive.
 
 Lightweight status is separate from deep inspection. Use
 `sing-box api ebpf --deep` or the dashboard's **Inspect owned maps** action.

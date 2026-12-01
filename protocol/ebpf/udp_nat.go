@@ -4,6 +4,7 @@ package ebpf
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -11,8 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/sagernet/sing-box/common/udpio"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
+	"github.com/sagernet/sing/common/bufio"
 	"github.com/sagernet/sing/common/canceler"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -44,6 +47,9 @@ type udpNATService struct {
 	releaseConnections             map[uint64]*udpNATConn
 	pendingReleases                map[uint64]time.Time
 	queueDrops                     atomic.Uint64
+	createdSessions                atomic.Uint64
+	sendBusyDrops                  atomic.Uint64
+	sendTooLargeDrops              atomic.Uint64
 	socketReleaseEvents            atomic.Uint64
 	socketReleaseMatched           atomic.Uint64
 	pendingReleaseCapacityRejected atomic.Uint64
@@ -171,6 +177,7 @@ func (s *udpNATService) connection(
 			cache:        s.cache,
 			key:          key,
 			writer:       writer,
+			timeout:      s.timeout,
 			localAddr:    source,
 			packetChan:   make(chan *N.PacketBuffer, 64),
 			doneChan:     make(chan struct{}),
@@ -195,6 +202,7 @@ func (s *udpNATService) connection(
 		return nil, false
 	}
 	if !updated {
+		s.createdSessions.Add(1)
 		if !s.registerReleaseConnection(conn) {
 			s.cache.Remove(key)
 			conn.handleClose(net.ErrClosed)
@@ -346,9 +354,11 @@ func (s *udpNATService) diagnostics() UDPNATDiagnostics {
 	metrics := s.cache.Metrics()
 	return UDPNATDiagnostics{
 		ActiveSessions:                 s.cache.Len(),
-		CreatedSessions:                metrics.Inserts,
+		CreatedSessions:                s.createdSessions.Load(),
 		CapacityEvictions:              metrics.Evictions,
 		QueueDrops:                     s.queueDrops.Load(),
+		SendBusyDrops:                  s.sendBusyDrops.Load(),
+		SendTooLargeDrops:              s.sendTooLargeDrops.Load(),
 		SocketReleaseEvents:            s.socketReleaseEvents.Load(),
 		SocketReleaseMatched:           s.socketReleaseMatched.Load(),
 		PendingReleaseCapacityRejected: s.pendingReleaseCapacityRejected.Load(),
@@ -407,10 +417,12 @@ func (s *udpNATService) Close() error {
 }
 
 type udpNATConn struct {
-	service         *udpNATService
-	cache           *freelru.Cache[udpSessionKey, *udpNATConn]
-	key             udpSessionKey
-	writer          N.PacketWriter
+	service *udpNATService
+	cache   *freelru.Cache[udpSessionKey, *udpNATConn]
+	key     udpSessionKey
+	writer  N.PacketWriter
+	// timeout is the configured idle interval, protected by cacheAccess.
+	timeout         time.Duration
 	localAddr       M.Socksaddr
 	handlerAccess   sync.RWMutex
 	handler         N.UDPHandlerEx
@@ -448,17 +460,78 @@ func (c *udpNATConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
 }
 
 func (c *udpNATConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
-	return c.writer.WritePacket(buffer, destination)
+	if c.isClosed() {
+		buffer.Release()
+		return net.ErrClosed
+	}
+	return c.writeResult(c.writer.WritePacket(buffer, destination), 1)
 }
 
 func (c *udpNATConn) CreatePacketBatchWriter() (N.PacketBatchWriter, bool) {
-	if writer, loaded := c.writer.(N.PacketBatchWriter); loaded {
-		return writer, true
-	}
-	if creator, loaded := c.writer.(N.PacketBatchWriteCreator); loaded {
-		return creator.CreatePacketBatchWriter()
+	if writer, loaded := bufio.CreatePacketBatchWriter(c.writer); loaded {
+		return &udpNATBatchWriter{conn: c, writer: writer}, true
 	}
 	return nil, false
+}
+
+type udpNATBatchWriter struct {
+	conn   *udpNATConn
+	writer N.PacketBatchWriter
+}
+
+func (w *udpNATBatchWriter) WritePacketBatch(buffers []*buf.Buffer, destinations []M.Socksaddr) error {
+	if w.conn.isClosed() {
+		buf.ReleaseMulti(buffers)
+		return net.ErrClosed
+	}
+	return w.conn.writeResult(w.writer.WritePacketBatch(buffers, destinations), len(buffers))
+}
+
+func (c *udpNATConn) writeResult(err error, packets int) error {
+	var drops udpio.DatagramWriteDrops
+	fatal := collectUDPWriteDrops(err, &drops)
+	if drops.Busy > 0 {
+		c.service.sendBusyDrops.Add(uint64(drops.Busy))
+	}
+	if drops.TooLarge > 0 {
+		c.service.sendTooLargeDrops.Add(uint64(drops.TooLarge))
+	}
+	if fatal == nil && packets > drops.Busy+drops.TooLarge {
+		c.refresh()
+	}
+	return fatal
+}
+
+// Only explicit reports from the send path are recoverable. In particular,
+// errors.Is(err, EMSGSIZE) on a joined error could also hide a fatal sibling.
+func collectUDPWriteDrops(err error, drops *udpio.DatagramWriteDrops) error {
+	switch err := err.(type) {
+	case nil:
+		return nil
+	case *udpio.DatagramWriteDrops:
+		drops.Busy += err.Busy
+		drops.TooLarge += err.TooLarge
+		return nil
+	case interface{ Unwrap() []error }:
+		var fatal error
+		for _, inner := range err.Unwrap() {
+			fatal = errors.Join(fatal, collectUDPWriteDrops(inner, drops))
+		}
+		return fatal
+	default:
+		return err
+	}
+}
+
+// Refresh the expected cache generation and its LRU position together. The
+// cleanup heap is intentionally left alone: its next check observes the new
+// lifetime, just as it does for uplink activity.
+func (c *udpNATConn) refresh() {
+	c.service.cacheAccess.Lock()
+	defer c.service.cacheAccess.Unlock()
+	if !c.service.closed.Load() && !c.isClosed() {
+		c.cache.UpdateLifetime(c.key, c, c.timeout)
+	}
 }
 
 func (c *udpNATConn) InitializeReadWaiter(options N.ReadWaitOptions) bool {
@@ -550,20 +623,20 @@ func (c *udpNATConn) SetHandler(handler N.UDPHandlerEx) {
 func (c *udpNATConn) Timeout() time.Duration {
 	c.service.cacheAccess.Lock()
 	defer c.service.cacheAccess.Unlock()
-	conn, lifetime, loaded := c.cache.PeekWithLifetime(c.key)
-	if !loaded || conn != c {
-		return 0
-	}
-	return time.Until(lifetime)
+	return c.timeout
 }
 
 func (c *udpNATConn) SetTimeout(timeout time.Duration) bool {
 	c.service.cacheAccess.Lock()
 	defer c.service.cacheAccess.Unlock()
+	if timeout < 0 || c.service.closed.Load() || c.isClosed() {
+		return false
+	}
 	updated := c.cache.UpdateLifetime(c.key, c, timeout)
 	if !updated {
 		return false
 	}
+	c.timeout = timeout
 	if timeout == 0 {
 		c.service.cleanup.remove(c.cleanupEntry)
 	} else {

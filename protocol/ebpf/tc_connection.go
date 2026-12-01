@@ -15,6 +15,7 @@ import (
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/common/process"
+	"github.com/sagernet/sing-box/common/udpio"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/control"
@@ -211,7 +212,7 @@ func (w *tcPacketWriter) WritePacket(buffer *buf.Buffer, destination M.Socksaddr
 	}
 	defer release()
 	_, err = entry.conn.WriteToUDPAddrPort(buffer.Bytes(), w.key.Source)
-	return err
+	return udpio.DatagramWriteResult(err)
 }
 
 func (w *tcPacketWriter) ensureReplyBinding(destinationAddress netip.AddrPort) (udpRedirectBinding, error) {

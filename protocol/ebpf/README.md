@@ -36,13 +36,45 @@ cleanup after collecting the retired handles.
 follow-up and bounded scan continuation. NAT notifications remain here. Stop
 the reader and join the scheduler before closing the cgroup backend.
 
+`udp_nat.go` implements sing's `canceler.PacketConn` contract: `Timeout` returns
+the configured idle interval, and `SetTimeout` updates that interval. Uplink
+activity and successful single or batched replies refresh the same cache entry
+and LRU position. Batch writers must retain this wrapper. The cleanup heap checks
+the cache's current deadline when due; packet writes do not reschedule the heap.
+Cache renewal uses the expected connection value so a late write cannot renew a
+replacement generation. Session creation counts exclude lifetime updates.
+
+Reply writers classify errors only after a datagram send. `EMSGSIZE` drops the
+oversized datagram; `ENOBUFS` and `ENOMEM` drop the datagram under pressure.
+`EAGAIN` stays with Go's network poller. A batch keeps its unsent suffix across
+poll waits and continues after a packet-local failure without replaying its
+successful prefix. Buffer ownership follows sing's `PacketWriter` and
+`PacketBatchWriter` contracts, including on errors.
+
+`udpio.DatagramWriteDrops` carries explicit packet-loss counts back to the NAT
+wrapper. Only that report is recoverable; setup errors and fatal siblings in a
+joined error still terminate the session. A wholly dropped batch does not renew
+the idle deadline. sing's existing copier, counters and timeout selection remain
+in use; no fork or dependency change is required.
+
+TC replies retain UDP_SEGMENT grouping equivalent to sing's batch writer.
+The local sender is needed because that writer's public API does not return
+partial progress. A successful GSO prefix is translated to its original
+datagram count; unsupported offload falls back to sendmmsg. Congestion or a
+too-large GSO message retries only its unsent datagrams without disabling
+offload for future batches. OOB replies retain their packet-info controls.
+
+External fragment interception is a separate design described in
+[`fragment-design.md`](fragment-design.md). It is not enabled by these changes.
+
 ## Diagnostics
 
 `adapter/ebpf.go` defines the application diagnostic values once. This package
 collects and renders those values; `daemon/started_service_ebpf.go` encodes them
 for the API. The daemon and dashboard use the same protobuf schema.
 
-Schema 30 groups path, self-bypass, TC, UDP, recovery and policy state. Removed
+Schema 31 groups path, self-bypass, TC, UDP, recovery and policy state, and adds
+`udp.nat.sendBusyDrops` and `udp.nat.sendTooLargeDrops` for reply losses. Removed
 protobuf field numbers are reserved. Update the server and dashboard together
 when changing the wire contract. Unknown or missing measurements must not be
 displayed as healthy zeroes, disabled features or successful recovery.

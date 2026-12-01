@@ -3,6 +3,7 @@
 package udpio
 
 import (
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -189,12 +190,17 @@ func (w *oobPacketBatchReadWaiter) releaseBuffers() {
 }
 
 type oobPacketBatchWriter struct {
-	rawConn  syscall.RawConn
-	ipv6     bool
-	access   sync.Mutex
-	names    []unix.RawSockaddrAny
-	iovecs   []unix.Iovec
-	messages []mmsghdr
+	offload   datagramBatchOffload
+	rawConn   syscall.RawConn
+	ipv6      bool
+	access    sync.Mutex
+	names     []unix.RawSockaddrAny
+	iovecs    []unix.Iovec
+	messages  []mmsghdr
+	pending   []mmsghdr
+	drops     DatagramWriteDrops
+	writeErr  syscall.Errno
+	writeFunc func(uintptr) bool
 }
 
 func newOOBPacketBatchWriter(conn *net.UDPConn, ipv6 bool) (OOBPacketBatchWriter, bool) {
@@ -205,11 +211,13 @@ func newOOBPacketBatchWriter(conn *net.UDPConn, ipv6 bool) (OOBPacketBatchWriter
 	if err != nil {
 		return nil, false
 	}
-	return &oobPacketBatchWriter{rawConn: rawConn, ipv6: ipv6}, true
+	writer := &oobPacketBatchWriter{rawConn: rawConn, ipv6: ipv6}
+	writer.writeFunc = writer.write
+	return writer, true
 }
 
 func (w *oobPacketBatchWriter) WriteOOBPacketBatch(buffers []*buf.Buffer, oobs [][]byte, destinations []M.Socksaddr) error {
-	if len(buffers) == 0 || len(buffers) != len(oobs) || len(buffers) != len(destinations) {
+	if len(buffers) == 0 || (len(oobs) != 0 && len(buffers) != len(oobs)) || len(buffers) != len(destinations) {
 		buf.ReleaseMulti(buffers)
 		return os.ErrInvalid
 	}
@@ -220,6 +228,8 @@ func (w *oobPacketBatchWriter) WriteOOBPacketBatch(buffers []*buf.Buffer, oobs [
 	w.iovecs = growSlice(w.iovecs, len(buffers))
 	w.messages = growSlice(w.messages, len(buffers))
 	defer func() {
+		w.offload.reset()
+		w.pending = nil
 		clear(w.iovecs)
 		clear(w.messages)
 		w.names = w.names[:0]
@@ -241,44 +251,70 @@ func (w *oobPacketBatchWriter) WriteOOBPacketBatch(buffers []*buf.Buffer, oobs [
 			w.messages[index].msgHdr.Iov = &w.iovecs[index]
 			w.messages[index].msgHdr.SetIovlen(1)
 		}
-		if len(oobs[index]) > 0 {
+		if len(oobs) > 0 && len(oobs[index]) > 0 {
 			w.messages[index].msgHdr.Control = &oobs[index][0]
 			w.messages[index].msgHdr.SetControllen(len(oobs[index]))
 		}
 	}
-	pending := w.messages
-	var syscallErr syscall.Errno
-	err := w.rawConn.Write(func(fd uintptr) bool {
-		for len(pending) > 0 {
-			written, errno := sendmmsg(int(fd), pending, 0)
-			switch errno {
-			case 0:
-			case syscall.EINTR:
-				continue
-			case syscall.EAGAIN:
-				return false
-			default:
-				if errno == syscall.EWOULDBLOCK {
-					return false
-				}
-				syscallErr = errno
-				return true
-			}
-			if written == 0 {
-				syscallErr = syscall.EIO
-				return true
-			}
-			pending = pending[written:]
-		}
-		return true
-	})
+	w.pending = w.messages
+	w.drops = DatagramWriteDrops{}
+	w.writeErr = 0
+	err := w.rawConn.Write(w.writeFunc)
 	runtime.KeepAlive(buffers)
 	runtime.KeepAlive(oobs)
 	runtime.KeepAlive(destinations)
-	if syscallErr != 0 {
-		return os.NewSyscallError("sendmmsg", syscallErr)
+	if w.writeErr != 0 {
+		err = os.NewSyscallError("sendmmsg", w.writeErr)
 	}
-	return err
+	if w.drops.Busy == 0 && w.drops.TooLarge == 0 {
+		return err
+	}
+	return errors.Join(&DatagramWriteDrops{Busy: w.drops.Busy, TooLarge: w.drops.TooLarge}, err)
+}
+
+func (w *oobPacketBatchWriter) write(fd uintptr) bool {
+	var done bool
+	w.writeErr, done = writeMMsgBatch(int(fd), &w.pending, &w.drops, w.offload.send)
+	return done
+}
+
+func writeMMsgBatch(fd int, pending *[]mmsghdr, drops *DatagramWriteDrops, send func(int, []mmsghdr, int) (int, syscall.Errno)) (syscall.Errno, bool) {
+	for len(*pending) > 0 {
+		written, errno := send(fd, *pending, 0)
+		if written > 0 {
+			if written > len(*pending) {
+				return syscall.EIO, true
+			}
+			*pending = (*pending)[written:]
+		}
+		switch errno {
+		case 0:
+		case syscall.EINTR:
+			continue
+		case syscall.EAGAIN:
+			return 0, false
+		default:
+			if errno == syscall.EWOULDBLOCK {
+				return 0, false
+			}
+			// sendmmsg returns a successful prefix before exposing an error
+			// on the next call. Only the first pending packet failed.
+			if drops.Add(errno) {
+				*pending = (*pending)[1:]
+				continue
+			}
+			return errno, true
+		}
+		if written <= 0 {
+			return syscall.EIO, true
+		}
+	}
+	return 0, true
+}
+
+// The same sendmmsg path handles ordinary datagrams without ancillary data.
+func (w *oobPacketBatchWriter) WritePacketBatch(buffers []*buf.Buffer, destinations []M.Socksaddr) error {
+	return w.WriteOOBPacketBatch(buffers, nil, destinations)
 }
 
 func growSlice[T any](values []T, size int) []T {

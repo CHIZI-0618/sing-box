@@ -3,6 +3,7 @@
 package ebpf
 
 import (
+	"errors"
 	"net"
 	"net/netip"
 	"strings"
@@ -278,7 +279,7 @@ func (s *internalListenerSet) writeUDP(payload, packetInfo []byte, client netip.
 		return E.New("eBPF UDP redirect listener is unavailable for ", source)
 	}
 	_, _, err := current.UDPConn().WriteMsgUDPAddrPort(payload, packetInfo, client)
-	return err
+	return udpio.DatagramWriteResult(err)
 }
 
 func (s *internalListenerSet) writeUDPBatch(
@@ -317,18 +318,21 @@ func (s *internalListenerSet) writeUDPBatch(
 			return batchWriter.WriteOOBPacketBatch(group.buffers, group.packetInfos, group.destinations)
 		}
 		defer buf.ReleaseMulti(group.buffers)
+		var drops udpio.DatagramWriteDrops
 		for index, buffer := range group.buffers {
 			if _, _, err := current.UDPConn().WriteMsgUDPAddrPort(buffer.Bytes(), group.packetInfos[index], group.destinations[index].AddrPort()); err != nil {
-				return err
+				if drops.Add(err) {
+					continue
+				}
+				return errors.Join(drops.Err(), err)
 			}
 		}
-		return nil
+		return drops.Err()
 	}
-	if err := writeGroup(&scratch.ipv4, s.udp4, s.udp4Batch); err != nil {
-		buf.ReleaseMulti(scratch.ipv6.buffers)
-		return err
-	}
-	return writeGroup(&scratch.ipv6, s.udp6, s.udp6Batch)
+	return errors.Join(
+		writeGroup(&scratch.ipv4, s.udp4, s.udp4Batch),
+		writeGroup(&scratch.ipv6, s.udp6, s.udp6Batch),
+	)
 }
 
 func (s *internalListenerSet) String() string {

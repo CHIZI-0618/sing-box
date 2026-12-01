@@ -1090,6 +1090,8 @@ message EBPFUDPNATDiagnostics {
   uint64 udpPeerAdmissionFailures = 12;
   uint64 tcpPeerAdmissionFailures = 13;
   uint64 udpRecoveryAdmissionFailures = 14;
+  uint64 sendBusyDrops = 15;
+  uint64 sendTooLargeDrops = 16;
 }
 
 message EBPFPolicyEpochDiagnostics {

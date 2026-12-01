@@ -365,7 +365,7 @@ Android `netd`、策略路由和防火墙 mark
 诊断响应在顶层携带 `schemaVersion`，即使当前没有运行中的 eBPF 入站也会返回。客户端
 应以该字段作为整份响应的版本。
 
-Schema 30 按职责将字段分为 `local`、`shared`、`selfBypass`、`tc`（含 `assignment`
+Schema 31 按职责将字段分为 `local`、`shared`、`selfBypass`、`tc`（含 `assignment`
 和 `returns`）、`udp`、`recovery` 以及 `policy`。API 客户端、dashboard 和服务端需要
 同步更新。这只改变诊断 API，不改变入站配置或流量策略。
 

@@ -77,6 +77,7 @@ func (d EBPFDiagnostics) WriteText(w io.Writer) error {
 	lines = append(lines, fmt.Sprintf("shared.bypass_rule_set: consistent=%t pending=%t version=%d", d.Shared.BypassRuleSet.Consistent, d.Shared.BypassRuleSet.Pending, d.Shared.BypassRuleSet.PolicyVersion))
 	lines = append(lines, fmt.Sprintf("policy_epoch: local=%d/%d shared=%d/%d converged=%t", d.Policy.Epoch.LocalConfirmed, d.Policy.Epoch.LocalExpected, d.Policy.Epoch.SharedConfirmed, d.Policy.Epoch.SharedExpected, d.Policy.Epoch.Converged))
 	lines = append(lines, fmt.Sprintf("UDP sessions: %d", d.UDP.SessionCount))
+	lines = append(lines, fmt.Sprintf("UDP reply drops: busy=%d too_large=%d", d.UDP.NAT.SendBusyDrops, d.UDP.NAT.SendTooLargeDrops))
 	lines = append(lines, fmt.Sprintf(
 		"UDP NAT: active=%d created=%d capacity_evictions=%d queue_drops=%d socket_release_events=%d socket_release_matched=%d pending_release_capacity_rejected=%d redirect_admission_failures=%d udp_token_admission_failures=%d udp_token_reverse_failures=%d udp_peer_admission_failures=%d tcp_peer_admission_failures=%d udp_recovery_admission_failures=%d",
 		d.UDP.NAT.ActiveSessions, d.UDP.NAT.CreatedSessions, d.UDP.NAT.CapacityEvictions, d.UDP.NAT.QueueDrops,

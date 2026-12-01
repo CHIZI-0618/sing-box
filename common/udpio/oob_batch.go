@@ -19,8 +19,11 @@ type OOBPacketBatchReadWaiter interface {
 }
 
 // OOBPacketBatchWriter writes one ancillary-data message per packet and takes
-// ownership of every buffer, including when the write fails.
+// ownership of every buffer, including when the write fails. An empty OOB
+// slice sends ordinary datagrams. DatagramWriteDrops reports packet-local
+// losses after processing the batch; other errors remain fatal to the caller.
 type OOBPacketBatchWriter interface {
+	N.PacketBatchWriter
 	WriteOOBPacketBatch(buffers []*buf.Buffer, oobs [][]byte, destinations []M.Socksaddr) error
 }
 
