@@ -986,6 +986,7 @@ message EBPFUDPStatus {
   string releaseProgram = 12;
   EBPFUDPNATDiagnostics nat = 13;
   EBPFUDPReplySocketDiagnostics replySockets = 14;
+  repeated EBPFUDPReceiveDiagnostics receive = 15;
 }
 
 message EBPFRecoveryStatus {
@@ -1100,4 +1101,18 @@ message EBPFPolicyEpochDiagnostics {
   uint64 sharedConfirmed = 3;
   uint64 sharedExpected = 4;
   bool converged = 5;
+}
+
+message EBPFUDPReceiveDiagnostics {
+  string listener = 1;
+  bool groEnabled = 2;
+  int64 readBuffer = 3;
+  uint64 kernelDrops = 4;
+  uint64 readBatches = 5;
+  uint64 fullBatches = 6;
+  uint64 receivedMessages = 7;
+  uint64 datagrams = 8;
+  uint64 groPackets = 9;
+  uint64 groSegments = 10;
+  uint64 truncated = 11;
 }

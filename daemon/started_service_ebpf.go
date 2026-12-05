@@ -68,6 +68,15 @@ func marshalEBPFKernelRuntime(source adapter.EBPFKernelRuntimeDiagnostics) *EBPF
 }
 
 func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundDiagnostics {
+	udpReceive := make([]*EBPFUDPReceiveDiagnostics, 0, len(source.UDP.Receive))
+	for _, receive := range source.UDP.Receive {
+		udpReceive = append(udpReceive, &EBPFUDPReceiveDiagnostics{
+			Listener: receive.Listener, GroEnabled: receive.GROEnabled, ReadBuffer: int64(receive.ReadBuffer),
+			KernelDrops: receive.KernelDrops, ReadBatches: receive.ReadBatches, FullBatches: receive.FullBatches,
+			ReceivedMessages: receive.ReceivedMessages, Datagrams: receive.Datagrams,
+			GroPackets: receive.GROPackets, GroSegments: receive.GROSegments, Truncated: receive.Truncated,
+		})
+	}
 	destination := &EBPFInboundDiagnostics{
 		InstanceID: source.InstanceID,
 		ObservedAt: source.ObservedAt.UnixMilli(),
@@ -128,6 +137,7 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			RecoveryMode: source.UDP.RecoveryMode, MapPressure: source.UDP.MapPressure,
 			NetworkGeneration: source.UDP.NetworkGeneration, ReleaseObserver: source.UDP.ReleaseObserver,
 			ReleaseFallbackReason: source.UDP.ReleaseFallbackReason, ReleaseProgram: source.UDP.ReleaseProgram,
+			Receive: udpReceive,
 			Nat: &EBPFUDPNATDiagnostics{
 				ActiveSessions: int64(source.UDP.NAT.ActiveSessions), CreatedSessions: source.UDP.NAT.CreatedSessions,
 				CapacityEvictions: source.UDP.NAT.CapacityEvictions, QueueDrops: source.UDP.NAT.QueueDrops,

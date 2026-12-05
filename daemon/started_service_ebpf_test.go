@@ -147,6 +147,11 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 				ReleaseObserver:       false,
 				ReleaseFallbackReason: "release_notification_program_load_failed",
 				ReleaseProgram:        "sb_ebpf_rel",
+				Receive: []adapter.EBPFUDPReceiveDiagnostics{{
+					Listener: "socket_assign/udp4", GROEnabled: true, ReadBuffer: 8 << 20,
+					KernelDrops: 3, ReadBatches: 5, FullBatches: 2, ReceivedMessages: 32,
+					Datagrams: 40, GROPackets: 4, GROSegments: 12, Truncated: 1,
+				}},
 				NAT: adapter.EBPFUDPNATDiagnostics{
 					ActiveSessions:       3,
 					CreatedSessions:      7,
@@ -222,6 +227,10 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 		diagnostics.Counters.TcReturnFragmentMissing != 1 || diagnostics.Counters.TcReturnFragmentExpired != 1 ||
 		diagnostics.Counters.ProcessOwnerUpdateFailures != 7 || diagnostics.Counters.ProcessMetadataUpdateFailures != 8 {
 		t.Fatalf("classified counters lost during marshalling: %+v", diagnostics.Counters)
+	}
+	if len(diagnostics.Udp.Receive) != 1 || diagnostics.Udp.Receive[0].Listener != "socket_assign/udp4" ||
+		!diagnostics.Udp.Receive[0].GroEnabled || diagnostics.Udp.Receive[0].KernelDrops != 3 || diagnostics.Udp.Receive[0].GroSegments != 12 {
+		t.Fatalf("UDP receive diagnostics lost during marshalling: %+v", diagnostics.Udp.Receive)
 	}
 	mapDiagnostics := response.KernelRuntime.MapOccupancy.Maps[0]
 	if mapDiagnostics.AllocationMode != "dynamic" || len(mapDiagnostics.EntryBreakdown) != 1 || mapDiagnostics.EntryBreakdown[0].Entries != 3 {
