@@ -316,9 +316,12 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	i.bypassRuleSetAccess.Unlock()
 
 	diagnostics.UDP.SessionCount = i.udpClientTable.count()
+	diagnostics.UDP.Receive = append(diagnostics.UDP.Receive, i.listeners.udpReadDiagnostics("cgroup")...)
+	diagnostics.UDP.Receive = append(diagnostics.UDP.Receive, i.tcListeners.udpReadDiagnostics("socket_assign")...)
 	addUDPNATDiagnostics(&diagnostics.UDP.NAT, i.udpNat.diagnostics())
 	if shared := runtime.sharedRewrite; shared != nil {
 		diagnostics.UDP.SessionCount += shared.sharedUDPClientTable.count()
+		diagnostics.UDP.Receive = append(diagnostics.UDP.Receive, shared.listeners.udpReadDiagnostics("packet_rewrite")...)
 		addUDPNATDiagnostics(&diagnostics.UDP.NAT, shared.udpNat.diagnostics())
 	}
 	if backend := runtime.cgroupBackend; backend != nil {

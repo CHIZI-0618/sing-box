@@ -77,6 +77,14 @@ func (d EBPFDiagnostics) WriteText(w io.Writer) error {
 	lines = append(lines, fmt.Sprintf("shared.bypass_rule_set: consistent=%t pending=%t version=%d", d.Shared.BypassRuleSet.Consistent, d.Shared.BypassRuleSet.Pending, d.Shared.BypassRuleSet.PolicyVersion))
 	lines = append(lines, fmt.Sprintf("policy_epoch: local=%d/%d shared=%d/%d converged=%t", d.Policy.Epoch.LocalConfirmed, d.Policy.Epoch.LocalExpected, d.Policy.Epoch.SharedConfirmed, d.Policy.Epoch.SharedExpected, d.Policy.Epoch.Converged))
 	lines = append(lines, fmt.Sprintf("UDP sessions: %d", d.UDP.SessionCount))
+	for _, receive := range d.UDP.Receive {
+		lines = append(lines, fmt.Sprintf(
+			"UDP receive %s: gro=%t read_buffer=%d kernel_drops=%d batches=%d full_batches=%d messages=%d datagrams=%d gro_packets=%d gro_segments=%d truncated=%d",
+			receive.Listener, receive.GROEnabled, receive.ReadBuffer, receive.KernelDrops,
+			receive.ReadBatches, receive.FullBatches, receive.ReceivedMessages, receive.Datagrams,
+			receive.GROPackets, receive.GROSegments, receive.Truncated,
+		))
+	}
 	lines = append(lines, fmt.Sprintf("UDP reply drops: busy=%d too_large=%d", d.UDP.NAT.SendBusyDrops, d.UDP.NAT.SendTooLargeDrops))
 	lines = append(lines, fmt.Sprintf(
 		"UDP NAT: active=%d created=%d capacity_evictions=%d queue_drops=%d socket_release_events=%d socket_release_matched=%d pending_release_capacity_rejected=%d redirect_admission_failures=%d udp_token_admission_failures=%d udp_token_reverse_failures=%d udp_peer_admission_failures=%d tcp_peer_admission_failures=%d udp_recovery_admission_failures=%d",

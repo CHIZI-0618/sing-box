@@ -16,6 +16,23 @@ import (
 type OOBPacketBatchReadWaiter interface {
 	N.ReadWaitable
 	WaitReadOOBPackets() (buffers []*buf.Buffer, oobs [][]byte, sources []M.Socksaddr, err error)
+	Diagnostics() OOBPacketBatchReadDiagnostics
+}
+
+// OOBPacketBatchReadDiagnostics is a lock-free snapshot of one receive
+// socket. KernelDrops is the latest SO_RXQ_OVFL value reported by Linux for
+// that socket; the other counters start when this reader is created.
+type OOBPacketBatchReadDiagnostics struct {
+	GROEnabled       bool
+	ReadBuffer       int
+	KernelDrops      uint64
+	ReadBatches      uint64
+	FullBatches      uint64
+	ReceivedMessages uint64
+	Datagrams        uint64
+	GROPackets       uint64
+	GROSegments      uint64
+	Truncated        uint64
 }
 
 // OOBPacketBatchWriter writes one ancillary-data message per packet and takes

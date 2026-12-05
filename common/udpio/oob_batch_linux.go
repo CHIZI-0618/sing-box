@@ -3,12 +3,14 @@
 package udpio
 
 import (
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 
@@ -26,20 +28,30 @@ type mmsghdr struct {
 }
 
 type oobPacketBatchReadWaiter struct {
-	rawConn  syscall.RawConn
-	readErr  error
-	readN    int
-	oobSize  int
-	readFunc func(fd uintptr) bool
-	returned []*buf.Buffer
-	buffers  []*buf.Buffer
-	oobs     [][]byte
-	control  [][]byte
-	sources  []M.Socksaddr
-	names    []unix.RawSockaddrAny
-	iovecs   []unix.Iovec
-	messages []mmsghdr
-	options  N.ReadWaitOptions
+	rawConn          syscall.RawConn
+	gro              bool
+	readErr          error
+	readN            int
+	oobSize          int
+	readFunc         func(fd uintptr) bool
+	returned         []*buf.Buffer
+	returnedOOBs     [][]byte
+	returnedSources  []M.Socksaddr
+	buffers          []*buf.Buffer
+	control          [][]byte
+	names            []unix.RawSockaddrAny
+	iovecs           []unix.Iovec
+	messages         []mmsghdr
+	options          N.ReadWaitOptions
+	readBuffer       int
+	kernelDrops      atomic.Uint64
+	readBatches      atomic.Uint64
+	fullBatches      atomic.Uint64
+	receivedMessages atomic.Uint64
+	datagrams        atomic.Uint64
+	groPackets       atomic.Uint64
+	groSegments      atomic.Uint64
+	truncated        atomic.Uint64
 }
 
 func newOOBPacketBatchReadWaiter(conn *net.UDPConn, oobSize int) (OOBPacketBatchReadWaiter, bool) {
@@ -50,7 +62,13 @@ func newOOBPacketBatchReadWaiter(conn *net.UDPConn, oobSize int) (OOBPacketBatch
 	if err != nil {
 		return nil, false
 	}
-	return &oobPacketBatchReadWaiter{rawConn: rawConn, oobSize: oobSize}, true
+	w := &oobPacketBatchReadWaiter{rawConn: rawConn, oobSize: oobSize}
+	_ = rawConn.Control(func(fd uintptr) {
+		w.gro = unix.SetsockoptInt(int(fd), unix.IPPROTO_UDP, unix.UDP_GRO, 1) == nil
+		_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RXQ_OVFL, 1)
+		w.readBuffer, _ = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF)
+	})
+	return w, true
 }
 
 func (w *oobPacketBatchReadWaiter) InitializeReadWaiter(options N.ReadWaitOptions) bool {
@@ -60,10 +78,7 @@ func (w *oobPacketBatchReadWaiter) InitializeReadWaiter(options N.ReadWaitOption
 	}
 	w.options = options
 	w.buffers = make([]*buf.Buffer, options.BatchSize)
-	w.returned = make([]*buf.Buffer, options.BatchSize)
-	w.oobs = make([][]byte, options.BatchSize)
 	w.control = make([][]byte, options.BatchSize)
-	w.sources = make([]M.Socksaddr, options.BatchSize)
 	w.names = make([]unix.RawSockaddrAny, options.BatchSize)
 	w.iovecs = make([]unix.Iovec, options.BatchSize)
 	w.messages = make([]mmsghdr, options.BatchSize)
@@ -85,7 +100,6 @@ func (w *oobPacketBatchReadWaiter) InitializeReadWaiter(options N.ReadWaitOption
 				w.messages[index].msgHdr.Namelen = unix.SizeofSockaddrAny
 				w.messages[index].msgHdr.Iov = &w.iovecs[index]
 				w.messages[index].msgHdr.SetIovlen(1)
-				w.oobs[index] = nil
 				w.messages[index].msgHdr.Control = &w.control[index][0]
 				w.messages[index].msgHdr.SetControllen(len(w.control[index]))
 			}
@@ -117,31 +131,51 @@ func (w *oobPacketBatchReadWaiter) InitializeReadWaiter(options N.ReadWaitOption
 				w.readErr = io.EOF
 				return true
 			}
-			validN := 0
+			var batchDatagrams, batchGROPackets, batchGROSegments, batchTruncated uint64
 			for index := 0; index < rawN; index++ {
 				message := &w.messages[index]
 				if message.msgHdr.Flags&(unix.MSG_CTRUNC|unix.MSG_TRUNC) != 0 {
+					batchTruncated++
 					w.buffers[index].Release()
 					w.buffers[index] = nil
 					continue
 				}
 				buffer := w.buffers[index]
+				w.buffers[index] = nil
 				buffer.Truncate(int(message.msgLen))
-				w.options.PostReturn(buffer)
 				oobLen := min(int(message.msgHdr.Controllen), len(w.control[index]))
-				if validN != index {
-					w.buffers[validN] = buffer
-					w.buffers[index] = nil
+				oob := w.control[index][:oobLen]
+				segmentSize, overflow, valid := udpAncillaryReadInfo(oob, w.gro)
+				if !valid {
+					batchTruncated++
+					buffer.Release()
+					continue
 				}
-				w.oobs[validN] = w.control[index][:oobLen]
-				w.sources[validN] = M.SocksaddrFromRawSockaddrAny(&w.names[index])
-				validN++
+				if overflow != 0 {
+					w.kernelDrops.Store(uint64(overflow))
+				}
+				source := M.SocksaddrFromRawSockaddrAny(&w.names[index])
+				segments := w.appendDatagrams(buffer, oob, source, segmentSize)
+				batchDatagrams += segments
+				if segments > 1 {
+					batchGROPackets++
+					batchGROSegments += segments
+				}
 			}
-			if validN == 0 {
+			w.readBatches.Add(1)
+			w.receivedMessages.Add(uint64(rawN))
+			w.datagrams.Add(batchDatagrams)
+			w.groPackets.Add(batchGROPackets)
+			w.groSegments.Add(batchGROSegments)
+			w.truncated.Add(batchTruncated)
+			if rawN == len(w.messages) {
+				w.fullBatches.Add(1)
+			}
+			if len(w.returned) == 0 {
 				w.readN = 0
 				return true
 			}
-			w.readN = validN
+			w.readN = len(w.returned)
 			return true
 		}
 	}
@@ -153,6 +187,12 @@ func (w *oobPacketBatchReadWaiter) WaitReadOOBPackets() (buffers []*buf.Buffer, 
 		return nil, nil, nil, os.ErrInvalid
 	}
 	defer w.releaseBuffers()
+	clear(w.returned)
+	clear(w.returnedOOBs)
+	clear(w.returnedSources)
+	w.returned = w.returned[:0]
+	w.returnedOOBs = w.returnedOOBs[:0]
+	w.returnedSources = w.returnedSources[:0]
 	for {
 		err = w.rawConn.Read(w.readFunc)
 		if err != nil {
@@ -169,16 +209,85 @@ func (w *oobPacketBatchReadWaiter) WaitReadOOBPackets() (buffers []*buf.Buffer, 
 		}
 		break
 	}
-	clear(w.returned)
 	buffers = w.returned[:w.readN]
-	sources = w.sources[:w.readN]
-	for index := 0; index < w.readN; index++ {
-		buffers[index] = w.buffers[index]
-		w.buffers[index] = nil
-	}
-	oobs = w.oobs[:w.readN]
+	oobs = w.returnedOOBs[:w.readN]
+	sources = w.returnedSources[:w.readN]
 	w.readN = 0
 	return
+}
+
+func (w *oobPacketBatchReadWaiter) appendDatagrams(buffer *buf.Buffer, oob []byte, source M.Socksaddr, segmentSize int) uint64 {
+	length := buffer.Len()
+	if segmentSize <= 0 || segmentSize >= length {
+		w.options.PostReturn(buffer)
+		w.returned = append(w.returned, buffer)
+		w.returnedOOBs = append(w.returnedOOBs, oob)
+		w.returnedSources = append(w.returnedSources, source)
+		return 1
+	}
+	segmentCount := uint64((length + segmentSize - 1) / segmentSize)
+	payload := buffer.Bytes()
+	buffer.Truncate(segmentSize)
+	w.options.PostReturn(buffer)
+	w.returned = append(w.returned, buffer)
+	w.returnedOOBs = append(w.returnedOOBs, oob)
+	w.returnedSources = append(w.returnedSources, source)
+	for offset := segmentSize; offset < length; offset += segmentSize {
+		end := min(offset+segmentSize, length)
+		segment := w.options.NewBufferSize(end - offset)
+		_, _ = segment.Write(payload[offset:end])
+		w.options.PostReturn(segment)
+		w.returned = append(w.returned, segment)
+		w.returnedOOBs = append(w.returnedOOBs, oob)
+		w.returnedSources = append(w.returnedSources, source)
+	}
+	return segmentCount
+}
+
+func udpAncillaryReadInfo(control []byte, groEnabled bool) (segmentSize int, overflow uint32, valid bool) {
+	valid = true
+	for len(control) >= unix.CmsgLen(0) {
+		header := (*unix.Cmsghdr)(unsafe.Pointer(&control[0]))
+		length := int(header.Len)
+		if length < unix.CmsgLen(0) || length > len(control) {
+			return 0, 0, false
+		}
+		if groEnabled && header.Level == unix.IPPROTO_UDP && header.Type == unix.UDP_GRO {
+			if length < unix.CmsgLen(4) {
+				return 0, 0, false
+			}
+			segmentSize = int(binary.NativeEndian.Uint32(control[unix.CmsgLen(0):]))
+			if segmentSize <= 0 || segmentSize > 65535 {
+				return 0, 0, false
+			}
+		} else if header.Level == unix.SOL_SOCKET && header.Type == unix.SO_RXQ_OVFL {
+			if length < unix.CmsgLen(4) {
+				return 0, 0, false
+			}
+			overflow = binary.NativeEndian.Uint32(control[unix.CmsgLen(0):])
+		}
+		space := unix.CmsgSpace(length - unix.CmsgLen(0))
+		if space > len(control) {
+			break
+		}
+		control = control[space:]
+	}
+	return segmentSize, overflow, true
+}
+
+func (w *oobPacketBatchReadWaiter) Diagnostics() OOBPacketBatchReadDiagnostics {
+	return OOBPacketBatchReadDiagnostics{
+		GROEnabled:       w.gro,
+		ReadBuffer:       w.readBuffer,
+		KernelDrops:      w.kernelDrops.Load(),
+		ReadBatches:      w.readBatches.Load(),
+		FullBatches:      w.fullBatches.Load(),
+		ReceivedMessages: w.receivedMessages.Load(),
+		Datagrams:        w.datagrams.Load(),
+		GROPackets:       w.groPackets.Load(),
+		GROSegments:      w.groSegments.Load(),
+		Truncated:        w.truncated.Load(),
+	}
 }
 
 func (w *oobPacketBatchReadWaiter) releaseBuffers() {

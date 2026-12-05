@@ -89,4 +89,8 @@ func TestListenerUsesOOBPacketBatchHandler(t *testing.T) {
 	if handler.single.Load() {
 		t.Fatal("listener fell back to one-packet OOB handling")
 	}
+	diagnostics, loaded := server.UDPReadDiagnostics()
+	if !loaded || diagnostics.ReadBuffer <= 0 || diagnostics.ReadBatches == 0 || diagnostics.ReceivedMessages == 0 || diagnostics.Datagrams == 0 {
+		t.Fatalf("UDP batch diagnostics are incomplete: loaded=%v diagnostics=%+v", loaded, diagnostics)
+	}
 }

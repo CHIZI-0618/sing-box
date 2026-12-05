@@ -3,6 +3,7 @@
 package udpio
 
 import (
+	"encoding/binary"
 	"net"
 	"net/netip"
 	"testing"
@@ -27,6 +28,94 @@ func TestMMsgHdrABI(t *testing.T) {
 	expectedSize = (expectedSize + alignment - 1) &^ (alignment - 1)
 	if size := unsafe.Sizeof(header); size != expectedSize {
 		t.Fatalf("mmsghdr size=%d, want %d", size, expectedSize)
+	}
+}
+
+func TestUDPGROControlAndSegmentation(t *testing.T) {
+	control := make([]byte, unix.CmsgSpace(4))
+	header := (*unix.Cmsghdr)(unsafe.Pointer(&control[0]))
+	header.Level = unix.IPPROTO_UDP
+	header.Type = unix.UDP_GRO
+	header.SetLen(unix.CmsgLen(4))
+	binary.NativeEndian.PutUint32(control[unix.CmsgLen(0):], 4)
+	segmentSize, overflow, valid := udpAncillaryReadInfo(control, true)
+	if !valid || segmentSize != 4 {
+		t.Fatalf("UDP GRO segment size = %d, overflow=%d, valid=%v", segmentSize, overflow, valid)
+	}
+
+	w := &oobPacketBatchReadWaiter{options: N.ReadWaitOptions{}}
+	if segments := w.appendDatagrams(buf.As([]byte("aaaabbbbcc")).ToOwned(), control, M.ParseSocksaddr("127.0.0.1:53"), segmentSize); segments != 3 {
+		t.Fatalf("segment count = %d, want 3", segments)
+	}
+	defer buf.ReleaseMulti(w.returned)
+	if len(w.returned) != 3 || len(w.returnedOOBs) != 3 || len(w.returnedSources) != 3 {
+		t.Fatalf("split batch sizes = %d/%d/%d", len(w.returned), len(w.returnedOOBs), len(w.returnedSources))
+	}
+	for index, expected := range []string{"aaaa", "bbbb", "cc"} {
+		if payload := string(w.returned[index].Bytes()); payload != expected {
+			t.Fatalf("segment %d = %q, want %q", index, payload, expected)
+		}
+		if &w.returnedOOBs[index][0] != &control[0] || w.returnedSources[index].Port != 53 {
+			t.Fatalf("segment %d lost ancillary metadata", index)
+		}
+	}
+
+	bad := control[:unix.CmsgLen(0)]
+	(*unix.Cmsghdr)(unsafe.Pointer(&bad[0])).SetLen(unix.CmsgLen(4))
+	if _, _, valid = udpAncillaryReadInfo(bad, true); valid {
+		t.Fatal("truncated UDP GRO control message was accepted")
+	}
+}
+
+func TestOOBPacketBatchSplitsKernelUDPGRO(t *testing.T) {
+	receiver, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receiver.Close()
+	reader, created := NewOOBPacketBatchReadWaiter(receiver, 256)
+	if !created {
+		t.Fatal("OOB packet batch reader was not created")
+	}
+	if !reader.Diagnostics().GROEnabled {
+		t.Skip("UDP GRO is unavailable")
+	}
+	reader.InitializeReadWaiter(N.ReadWaitOptions{BatchSize: 4})
+	if err = receiver.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	sender, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+	control := make([]byte, unix.CmsgSpace(2))
+	header := (*unix.Cmsghdr)(unsafe.Pointer(&control[0]))
+	header.Level = unix.IPPROTO_UDP
+	header.Type = unix.UDP_SEGMENT
+	header.SetLen(unix.CmsgLen(2))
+	binary.NativeEndian.PutUint16(control[unix.CmsgLen(0):], 4)
+	if _, _, err = sender.WriteMsgUDP([]byte("aaaabbbbcc"), control, receiver.LocalAddr().(*net.UDPAddr)); err != nil {
+		t.Skipf("UDP segmentation offload is unavailable: %v", err)
+	}
+
+	buffers, _, _, err := reader.WaitReadOOBPackets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer buf.ReleaseMulti(buffers)
+	if len(buffers) != 3 {
+		t.Fatalf("received %d datagrams, want 3", len(buffers))
+	}
+	for index, expected := range []string{"aaaa", "bbbb", "cc"} {
+		if payload := string(buffers[index].Bytes()); payload != expected {
+			t.Fatalf("datagram %d = %q, want %q", index, payload, expected)
+		}
+	}
+	diagnostics := reader.Diagnostics()
+	if diagnostics.GROPackets != 1 || diagnostics.GROSegments != 3 || diagnostics.Datagrams != 3 {
+		t.Fatalf("unexpected UDP GRO diagnostics: %+v", diagnostics)
 	}
 }
 

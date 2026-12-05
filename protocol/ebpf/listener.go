@@ -227,6 +227,37 @@ func (s *internalListenerSet) selectedPort() uint16 {
 	return s.port
 }
 
+func (s *internalListenerSet) udpReadDiagnostics(prefix string) []adapter.EBPFUDPReceiveDiagnostics {
+	s.access.RLock()
+	defer s.access.RUnlock()
+	result := make([]adapter.EBPFUDPReceiveDiagnostics, 0, 2)
+	appendListener := func(family string, current *listener.Listener) {
+		if current == nil {
+			return
+		}
+		diagnostics, loaded := current.UDPReadDiagnostics()
+		if !loaded {
+			return
+		}
+		result = append(result, adapter.EBPFUDPReceiveDiagnostics{
+			Listener:         prefix + "/" + family,
+			GROEnabled:       diagnostics.GROEnabled,
+			ReadBuffer:       diagnostics.ReadBuffer,
+			KernelDrops:      diagnostics.KernelDrops,
+			ReadBatches:      diagnostics.ReadBatches,
+			FullBatches:      diagnostics.FullBatches,
+			ReceivedMessages: diagnostics.ReceivedMessages,
+			Datagrams:        diagnostics.Datagrams,
+			GROPackets:       diagnostics.GROPackets,
+			GROSegments:      diagnostics.GROSegments,
+			Truncated:        diagnostics.Truncated,
+		})
+	}
+	appendListener("udp4", s.udp4)
+	appendListener("udp6", s.udp6)
+	return result
+}
+
 func (s *internalListenerSet) registerTCTCPListeners(backend *commonEBPF.TCBackend) error {
 	s.access.RLock()
 	defer s.access.RUnlock()

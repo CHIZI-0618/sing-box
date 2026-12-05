@@ -7,7 +7,7 @@ import (
 
 // EBPFDiagnosticsSchemaVersion versions the complete GetEBPFDiagnostics
 // response. It remains available even when no eBPF inbound is running.
-const EBPFDiagnosticsSchemaVersion = 31
+const EBPFDiagnosticsSchemaVersion = 32
 
 // EBPFDiagnosticsProvider exposes a running inbound's eBPF state to the
 // sing-box API without coupling the API service to the optional eBPF package.
@@ -130,8 +130,23 @@ type EBPFUDPStatus struct {
 	ReleaseFallbackReason string                        `json:"release_fallback_reason"`
 	ReleaseProgram        string                        `json:"release_program"`
 	SessionCount          int                           `json:"session_count"`
+	Receive               []EBPFUDPReceiveDiagnostics   `json:"receive"`
 	NAT                   EBPFUDPNATDiagnostics         `json:"nat"`
 	ReplySockets          EBPFUDPReplySocketDiagnostics `json:"reply_sockets"`
+}
+
+type EBPFUDPReceiveDiagnostics struct {
+	Listener         string `json:"listener"`
+	GROEnabled       bool   `json:"gro_enabled"`
+	ReadBuffer       int    `json:"read_buffer"`
+	KernelDrops      uint64 `json:"kernel_drops"`
+	ReadBatches      uint64 `json:"read_batches"`
+	FullBatches      uint64 `json:"full_batches"`
+	ReceivedMessages uint64 `json:"received_messages"`
+	Datagrams        uint64 `json:"datagrams"`
+	GROPackets       uint64 `json:"gro_packets"`
+	GROSegments      uint64 `json:"gro_segments"`
+	Truncated        uint64 `json:"truncated"`
 }
 
 type EBPFTCStatus struct {
