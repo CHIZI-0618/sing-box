@@ -1073,6 +1073,8 @@ message EBPFCounters {
   uint64 tcReturnFragmentExpired = 26;
   uint64 processOwnerUpdateFailures = 27;
   uint64 processMetadataUpdateFailures = 28;
+  uint64 assignmentLookupMissing = 29;
+  uint64 assignmentLookupStale = 30;
 }
 
 message EBPFUDPNATDiagnostics {

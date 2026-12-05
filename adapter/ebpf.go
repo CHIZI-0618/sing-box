@@ -7,7 +7,7 @@ import (
 
 // EBPFDiagnosticsSchemaVersion versions the complete GetEBPFDiagnostics
 // response. It remains available even when no eBPF inbound is running.
-const EBPFDiagnosticsSchemaVersion = 32
+const EBPFDiagnosticsSchemaVersion = 33
 
 // EBPFDiagnosticsProvider exposes a running inbound's eBPF state to the
 // sing-box API without coupling the API service to the optional eBPF package.
@@ -291,6 +291,8 @@ type EBPFUDPReplySocketDiagnostics struct {
 
 type EBPFCounters struct {
 	AssignmentLookupFailures      uint64 `json:"assignment_lookup_failures"`
+	AssignmentLookupMissing       uint64 `json:"assignment_lookup_missing"`
+	AssignmentLookupStale         uint64 `json:"assignment_lookup_stale"`
 	TCSocketLookupFailures        uint64 `json:"tc_socket_lookup_failures"`
 	TCSKAssignFailures            uint64 `json:"tc_sk_assign_failures"`
 	TCAssignmentUpdateFailures    uint64 `json:"tc_assignment_update_failures"`

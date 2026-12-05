@@ -175,6 +175,8 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 		WaitingInterfaces: source.WaitingInterfaces,
 		Counters: &EBPFCounters{
 			AssignmentLookupFailures:      source.Counters.AssignmentLookupFailures,
+			AssignmentLookupMissing:       source.Counters.AssignmentLookupMissing,
+			AssignmentLookupStale:         source.Counters.AssignmentLookupStale,
 			TcSocketLookupFailures:        source.Counters.TCSocketLookupFailures,
 			TcSKAssignFailures:            source.Counters.TCSKAssignFailures,
 			TcAssignmentUpdateFailures:    source.Counters.TCAssignmentUpdateFailures,
