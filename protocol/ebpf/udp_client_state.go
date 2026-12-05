@@ -307,6 +307,33 @@ func (t *udpClientTable) setDirectAssignmentBinding(
 	}
 }
 
+// hasDirectAssignmentBinding verifies that a batch-local fast path still owns
+// the same assignment incarnation and has retained its return route. It keeps
+// the optimization safe when a session is closed concurrently between two
+// datagrams in one receive batch.
+func (t *udpClientTable) hasDirectAssignmentBinding(
+	key udpSessionKey,
+	destination netip.AddrPort,
+	assignment commonEBPF.TCAssignment,
+) bool {
+	state, loaded := t.load(key)
+	if !loaded {
+		return false
+	}
+	state.access.RLock()
+	defer state.access.RUnlock()
+	if state.closed {
+		return false
+	}
+	binding, loaded := state.bindings[destination]
+	if !loaded || !binding.tcAssignmentKeyValid || !binding.tcReturn.IsValid() {
+		return false
+	}
+	current := binding.tcAssignment
+	current.LastSeenNS, assignment.LastSeenNS = 0, 0
+	return current == assignment
+}
+
 func (t *udpClientTable) setDirectReplyBinding(
 	key udpSessionKey,
 	expected *udpClientState,

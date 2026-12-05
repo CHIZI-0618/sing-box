@@ -38,7 +38,7 @@ func (i *Inbound) newTCConnection(
 	assignment, err := backend.LookupAssignment(commonEBPF.ProtocolTCP, source, destination, 0, true)
 	i.requestTCAssignmentMaintenance()
 	if err != nil {
-		i.counters.assignmentLookupFailures.Add(1)
+		i.counters.recordAssignmentLookupFailure(err)
 		i.tcpWarnings.errorContext(i.logger, ctx, "lookup TC eBPF TCP assignment: ", err)
 		_ = conn.Close()
 		return
@@ -94,6 +94,47 @@ func (i *Inbound) prepareTCPacket(
 	source M.Socksaddr,
 	requestMaintenance bool,
 ) (udpSessionKey, M.Socksaddr, bool) {
+	return i.prepareTCPacketWithCache(backend, oob, source, requestMaintenance, nil)
+}
+
+// tcPacketBatchCache is deliberately limited to one recvmmsg batch. The
+// assignment map is still looked up for every datagram; this cache only avoids
+// repeating userspace binding and return-route locks when the kernel reports
+// the same assignment incarnation for adjacent packets. Keeping it batch-local
+// avoids stale tuple reuse and generation/ABA hazards across receive batches.
+type tcPacketBatchCache struct {
+	valid       bool
+	key         udpSessionKey
+	destination netip.AddrPort
+	assignment  commonEBPF.TCAssignment
+}
+
+func (c *tcPacketBatchCache) matches(key udpSessionKey, destination netip.AddrPort, assignment commonEBPF.TCAssignment) bool {
+	if c == nil || !c.valid || c.key != key || c.destination != destination {
+		return false
+	}
+	left, right := c.assignment, assignment
+	left.LastSeenNS, right.LastSeenNS = 0, 0
+	return left == right
+}
+
+func (c *tcPacketBatchCache) remember(key udpSessionKey, destination netip.AddrPort, assignment commonEBPF.TCAssignment) {
+	if c == nil {
+		return
+	}
+	c.valid = true
+	c.key = key
+	c.destination = destination
+	c.assignment = assignment
+}
+
+func (i *Inbound) prepareTCPacketWithCache(
+	backend *commonEBPF.TCBackend,
+	oob []byte,
+	source M.Socksaddr,
+	requestMaintenance bool,
+	cache *tcPacketBatchCache,
+) (udpSessionKey, M.Socksaddr, bool) {
 	_, destination, _, err := packetDestinationsFromOOB(oob)
 	if err != nil {
 		i.udpWarnings.packetInfo.warn(i.logger, "read TC eBPF UDP destination: ", err)
@@ -112,7 +153,7 @@ func (i *Inbound) prepareTCPacket(
 		i.requestTCAssignmentMaintenance()
 	}
 	if err != nil {
-		i.counters.assignmentLookupFailures.Add(1)
+		i.counters.recordAssignmentLookupFailure(err)
 		i.udpWarnings.originalDestination.warn(i.logger, "lookup TC eBPF UDP assignment: ", err)
 		return udpSessionKey{}, M.Socksaddr{}, false
 	}
@@ -130,6 +171,9 @@ func (i *Inbound) prepareTCPacket(
 		SocketCookie:   assignment.SocketCookie,
 		InterfaceIndex: assignment.InterfaceIndex,
 	}
+	if cache.matches(key, destination, assignment) && i.udpClientTable.hasDirectAssignmentBinding(key, destination, assignment) {
+		return key, M.SocksaddrFromNetIP(destination), true
+	}
 	i.udpClientTable.setDirectAssignmentBinding(key, destination, sourceMAC, assignmentKeyInterfaceIndex, assignment)
 	state, loaded := i.udpClientTable.load(key)
 	if !loaded {
@@ -139,6 +183,7 @@ func (i *Inbound) prepareTCPacket(
 		i.udpWarnings.originalDestination.warn(i.logger, "retain TC eBPF UDP return route: ", err)
 		return udpSessionKey{}, M.Socksaddr{}, false
 	}
+	cache.remember(key, destination, assignment)
 	return key, M.SocksaddrFromNetIP(destination), true
 }
 

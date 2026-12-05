@@ -99,6 +99,23 @@ func TestSelfBypassSocketRegistrationContract(t *testing.T) {
 	}
 }
 
+func TestTCPacketBatchCacheIgnoresActivityTimestampOnly(t *testing.T) {
+	key := udpSessionKey{Source: netip.MustParseAddrPort("192.0.2.10:40000"), Scope: udpSessionScopeLocalTC, SocketCookie: 7}
+	destination := netip.MustParseAddrPort("198.51.100.10:443")
+	assignment := commonEBPF.TCAssignment{SocketCookie: 7, Generation: 9, LastSeenNS: 100, NetworkGeneration: 3}
+	var cache tcPacketBatchCache
+	cache.remember(key, destination, assignment)
+	updated := assignment
+	updated.LastSeenNS = 200
+	if !cache.matches(key, destination, updated) {
+		t.Fatal("activity refresh should not invalidate a batch-local assignment cache")
+	}
+	updated.Generation++
+	if cache.matches(key, destination, updated) {
+		t.Fatal("a new assignment generation must invalidate the cache")
+	}
+}
+
 func reserveUDPSource(t *testing.T) netip.AddrPort {
 	t.Helper()
 	connection, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
