@@ -153,6 +153,31 @@ func (s *udpNATService) NewPacketBuffer(
 	conn.newPacketBuffer(buffer, destination)
 }
 
+// NewPacketBufferBatch takes ownership of all buffers. One cache lookup and
+// one set of connection locks serves a contiguous ingress batch for the same
+// kernel flow identity while preserving each datagram destination.
+func (s *udpNATService) NewPacketBufferBatch(
+	key udpSessionKey,
+	buffers []*buf.Buffer,
+	source M.Socksaddr,
+	destinations []M.Socksaddr,
+	userData any,
+) {
+	if len(buffers) == 0 {
+		return
+	}
+	if len(buffers) != len(destinations) {
+		buf.ReleaseMulti(buffers)
+		return
+	}
+	conn, loaded := s.connection(key, source, destinations[0], userData)
+	if !loaded {
+		buf.ReleaseMulti(buffers)
+		return
+	}
+	conn.newPacketBufferBatch(buffers, destinations)
+}
+
 func (s *udpNATService) connection(
 	key udpSessionKey,
 	source M.Socksaddr,
@@ -278,6 +303,39 @@ func (c *udpNATConn) newPacketBuffer(buffer *buf.Buffer, destination M.Socksaddr
 	default:
 	}
 	c.enqueuePacketLocked(buffer, destination)
+	c.packetAccess.RUnlock()
+	c.handlerAccess.RUnlock()
+}
+
+func (c *udpNATConn) newPacketBufferBatch(buffers []*buf.Buffer, destinations []M.Socksaddr) {
+	c.handlerAccess.RLock()
+	handler := c.handler
+	if handler != nil {
+		for index, buffer := range buffers {
+			buffers[index] = c.readWaitOptions.Copy(buffer)
+		}
+		c.handlerAccess.RUnlock()
+		if c.isClosed() {
+			buf.ReleaseMulti(buffers)
+			return
+		}
+		for index, buffer := range buffers {
+			handler.NewPacketEx(buffer, destinations[index])
+		}
+		return
+	}
+	c.packetAccess.RLock()
+	select {
+	case <-c.doneChan:
+		c.packetAccess.RUnlock()
+		c.handlerAccess.RUnlock()
+		buf.ReleaseMulti(buffers)
+		return
+	default:
+	}
+	for index, buffer := range buffers {
+		c.enqueuePacketLocked(buffer, destinations[index])
+	}
 	c.packetAccess.RUnlock()
 	c.handlerAccess.RUnlock()
 }

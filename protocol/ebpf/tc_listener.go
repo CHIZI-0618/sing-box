@@ -37,9 +37,45 @@ func (h tcListenerHandler) NewOOBPacketBatch(buffers []*buf.Buffer, oobs [][]byt
 		buf.ReleaseMulti(buffers)
 		return
 	}
-	for index, buffer := range buffers {
-		if !h.inbound.newTCPacket(backend, buffer, oobs[index], sources[index], true) {
-			buffer.Release()
+	defer h.inbound.requestTCAssignmentMaintenance()
+	writeIndex := 0
+	groupStart := 0
+	var groupKey udpSessionKey
+	var groupSource M.Socksaddr
+	flush := func() {
+		if groupStart == writeIndex {
+			return
 		}
+		h.inbound.udpNat.NewPacketBufferBatch(
+			groupKey,
+			buffers[groupStart:writeIndex],
+			groupSource,
+			sources[groupStart:writeIndex],
+			nil,
+		)
+		groupStart = writeIndex
 	}
+	for readIndex, buffer := range buffers {
+		source := sources[readIndex]
+		key, destination, loaded := h.inbound.prepareTCPacket(backend, oobs[readIndex], source, false)
+		if !loaded {
+			buffer.Release()
+			buffers[readIndex] = nil
+			continue
+		}
+		if groupStart != writeIndex && key != groupKey {
+			flush()
+		}
+		if groupStart == writeIndex {
+			groupKey = key
+			groupSource = source
+		}
+		buffers[writeIndex] = buffer
+		sources[writeIndex] = destination
+		if writeIndex != readIndex {
+			buffers[readIndex] = nil
+		}
+		writeIndex++
+	}
+	flush()
 }

@@ -65,25 +65,56 @@ func (i *Inbound) newTCPacket(
 	source M.Socksaddr,
 	takeOwnership bool,
 ) bool {
+	return i.newTCPacket0(backend, buffer, oob, source, takeOwnership, true)
+}
+
+func (i *Inbound) newTCPacket0(
+	backend *commonEBPF.TCBackend,
+	buffer *buf.Buffer,
+	oob []byte,
+	source M.Socksaddr,
+	takeOwnership bool,
+	requestMaintenance bool,
+) bool {
+	key, destination, loaded := i.prepareTCPacket(backend, oob, source, requestMaintenance)
+	if !loaded {
+		return false
+	}
+	if takeOwnership {
+		i.udpNat.NewPacketBuffer(key, buffer, source, destination, nil)
+		return true
+	}
+	i.udpNat.NewPacket(key, [][]byte{buffer.Bytes()}, source, destination, nil)
+	return false
+}
+
+func (i *Inbound) prepareTCPacket(
+	backend *commonEBPF.TCBackend,
+	oob []byte,
+	source M.Socksaddr,
+	requestMaintenance bool,
+) (udpSessionKey, M.Socksaddr, bool) {
 	_, destination, _, err := packetDestinationsFromOOB(oob)
 	if err != nil {
 		i.udpWarnings.packetInfo.warn(i.logger, "read TC eBPF UDP destination: ", err)
-		return false
+		return udpSessionKey{}, M.Socksaddr{}, false
 	}
 	if !destination.IsValid() {
 		i.udpWarnings.packetInfo.warn(i.logger, "TC eBPF UDP original destination is missing")
-		return false
+		return udpSessionKey{}, M.Socksaddr{}, false
 	}
 	client := source.AddrPort()
 	// The receiving ifindex belongs to the isolated namespace, not the
 	// original host interface. Original interface metadata is in the value.
 	assignmentKeyInterfaceIndex := uint32(0)
 	assignment, err := backend.LookupAssignment(commonEBPF.ProtocolUDP, client, destination, assignmentKeyInterfaceIndex, false)
-	i.requestTCAssignmentMaintenance()
+	if requestMaintenance {
+		i.requestTCAssignmentMaintenance()
+	}
 	if err != nil {
 		i.counters.assignmentLookupFailures.Add(1)
 		i.udpWarnings.originalDestination.warn(i.logger, "lookup TC eBPF UDP assignment: ", err)
-		return false
+		return udpSessionKey{}, M.Socksaddr{}, false
 	}
 	var sourceMAC net.HardwareAddr
 	if assignment.Path == commonEBPF.TCPathShared && assignment.SourceMACValid != 0 {
@@ -102,18 +133,13 @@ func (i *Inbound) newTCPacket(
 	i.udpClientTable.setDirectAssignmentBinding(key, destination, sourceMAC, assignmentKeyInterfaceIndex, assignment)
 	state, loaded := i.udpClientTable.load(key)
 	if !loaded {
-		return false
+		return udpSessionKey{}, M.Socksaddr{}, false
 	}
 	if err = state.retainTCReturn(backend, client, destination); err != nil {
 		i.udpWarnings.originalDestination.warn(i.logger, "retain TC eBPF UDP return route: ", err)
-		return false
+		return udpSessionKey{}, M.Socksaddr{}, false
 	}
-	if takeOwnership {
-		i.udpNat.NewPacketBuffer(key, buffer, source, M.SocksaddrFromNetIP(destination), nil)
-		return true
-	}
-	i.udpNat.NewPacket(key, [][]byte{buffer.Bytes()}, source, M.SocksaddrFromNetIP(destination), nil)
-	return false
+	return key, M.SocksaddrFromNetIP(destination), true
 }
 
 func (i *Inbound) lookupProcessInfo(socketCookie uint64) *adapter.ConnectionOwner {
