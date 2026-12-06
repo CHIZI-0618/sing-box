@@ -52,6 +52,11 @@ func marshalEBPFKernelRuntime(source adapter.EBPFKernelRuntimeDiagnostics) *EBPF
 	}
 	for _, item := range source.MapOccupancy.Maps {
 		destinationMap := &EBPFMapDiagnostics{
+			Metadata: &EBPFMapSemantics{
+				Purpose: item.Metadata.Purpose, Lifecycle: item.Metadata.Lifecycle,
+				Observable: item.Metadata.Observable, Observation: item.Metadata.Observation,
+				WarningPercent: item.Metadata.WarningPercent, CriticalPercent: item.Metadata.CriticalPercent,
+			},
 			Id: item.ID, Name: item.Name, Category: item.Category, Type: item.Type,
 			MaxEntries: item.MaxEntries, KeySize: item.KeySize, ValueSize: item.ValueSize,
 			Flags: item.Flags, Entries: item.Entries, Pressure: item.Pressure,
@@ -79,6 +84,7 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 		})
 	}
 	destination := &EBPFInboundDiagnostics{
+		Selections: marshalEBPFSelections(source.Selections),
 		InstanceID: source.InstanceID,
 		ObservedAt: source.ObservedAt.UnixMilli(),
 		Tag:        source.Tag,
@@ -162,7 +168,13 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			},
 		},
 		Recovery: &EBPFRecoveryStatus{
-			LastError: source.Recovery.LastError, CurrentIssue: source.Recovery.CurrentIssue,
+			CgroupRingbufDropsKnown: source.Recovery.CgroupRingbufDropsKnown,
+			CgroupDeadlineOverflows: source.Recovery.CgroupDeadlineOverflows,
+			CgroupReaderFailures:    source.Recovery.CgroupReaderFailures,
+			CgroupSweeps:            source.Recovery.CgroupSweeps,
+			CgroupPartialSweeps:     source.Recovery.CgroupPartialSweeps,
+			CgroupSweepFailures:     source.Recovery.CgroupSweepFailures,
+			LastError:               source.Recovery.LastError, CurrentIssue: source.Recovery.CurrentIssue,
 			LastErrorAt: optionalUnixMillis(source.Recovery.LastErrorAt), LastRecoveryAt: optionalUnixMillis(source.Recovery.LastRecoveryAt),
 			Pending: source.Recovery.Pending, Unrecoverable: source.Recovery.Unrecoverable,
 			NextRetryAt: optionalUnixMillis(source.Recovery.NextRetryAt), CgroupRingbufDrops: source.Recovery.CgroupRingbufDrops,
@@ -213,6 +225,7 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 	}
 	for _, attachment := range source.Attachments {
 		destination.Attachments = append(destination.Attachments, &EBPFAttachmentDiagnostics{
+			Selections:    marshalEBPFSelections(attachment.Selections),
 			InterfaceName: attachment.InterfaceName, InterfaceIndex: int32(attachment.InterfaceIndex),
 			Role: attachment.Role, Framing: attachment.Framing, Mechanism: attachment.Mechanism,
 			IcmpEchoReply: attachment.ICMPEchoReply, Slot: int32(attachment.Slot),
@@ -225,6 +238,23 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 		})
 	}
 	return destination
+}
+
+func marshalEBPFSelections(states map[string]adapter.EBPFBackendSelection) map[string]*EBPFBackendSelection {
+	result := make(map[string]*EBPFBackendSelection, len(states))
+	for name, state := range states {
+		entry := &EBPFBackendSelection{
+			Requested: state.Requested, Probed: state.Probed, Verified: state.Verified,
+			Selected: state.Selected, Stage: state.Stage, FallbackReason: state.FallbackReason,
+		}
+		for _, attempt := range state.FallbackAttempts {
+			entry.FallbackAttempts = append(entry.FallbackAttempts, &EBPFSelfBypassFallbackAttempt{
+				Candidate: attempt.Candidate, Stage: attempt.Stage, Reason: attempt.Reason, Detail: attempt.Detail,
+			})
+		}
+		result[name] = entry
+	}
+	return result
 }
 
 func marshalEBPFBypassRuleSetDiagnostics(source adapter.EBPFBypassRuleSetDiagnostics) *EBPFBypassRuleSetDiagnostics {

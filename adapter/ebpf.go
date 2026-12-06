@@ -7,7 +7,7 @@ import (
 
 // EBPFDiagnosticsSchemaVersion versions the complete GetEBPFDiagnostics
 // response. It remains available even when no eBPF inbound is running.
-const EBPFDiagnosticsSchemaVersion = 36
+const EBPFDiagnosticsSchemaVersion = 37
 
 // EBPFDiagnosticsProvider exposes a running inbound's eBPF state to the
 // sing-box API without coupling the API service to the optional eBPF package.
@@ -38,6 +38,7 @@ type EBPFMapOccupancyDiagnostics struct {
 }
 
 type EBPFMapDiagnostics struct {
+	Metadata          EBPFMapSemantics
 	ID                uint32
 	Name              string
 	Category          string
@@ -58,6 +59,25 @@ type EBPFMapDiagnostics struct {
 	EntryBreakdown    []EBPFMapEntryCount
 }
 
+type EBPFMapSemantics struct {
+	Purpose         string
+	Lifecycle       string
+	Observable      bool
+	Observation     string
+	WarningPercent  uint32
+	CriticalPercent uint32
+}
+
+type EBPFBackendSelection struct {
+	Requested        string                          `json:"requested"`
+	Probed           string                          `json:"probed"`
+	Verified         bool                            `json:"verified"`
+	Selected         string                          `json:"selected,omitempty"`
+	Stage            string                          `json:"stage"`
+	FallbackReason   string                          `json:"fallback_reason,omitempty"`
+	FallbackAttempts []EBPFSelfBypassFallbackAttempt `json:"fallback_attempts,omitempty"`
+}
+
 type EBPFMapEntryCount struct {
 	Kind    string
 	Entries uint32
@@ -71,24 +91,25 @@ type EBPFSelfBypassFallbackAttempt struct {
 }
 
 type EBPFRuntimeDiagnostics struct {
-	InstanceID        string                      `json:"instance_id"`
-	CounterSamples    []EBPFCounterSample         `json:"counter_samples"`
-	SchemaVersion     int                         `json:"schema_version"`
-	ObservedAt        time.Time                   `json:"observed_at"`
-	Tag               string                      `json:"tag"`
-	State             string                      `json:"state"`
-	FakeIPICMPReply   bool                        `json:"fakeip_icmp_reply"`
-	WaitingRoles      []string                    `json:"waiting_roles"`
-	WaitingInterfaces []string                    `json:"waiting_interfaces"`
-	Attachments       []EBPFAttachmentDiagnostics `json:"attachments"`
-	Counters          EBPFCounters                `json:"counters"`
-	Local             EBPFPathDiagnostics         `json:"local"`
-	Shared            EBPFPathDiagnostics         `json:"shared"`
-	SelfBypass        EBPFSelfBypassDiagnostics   `json:"self_bypass"`
-	TC                EBPFTCStatus                `json:"tc"`
-	UDP               EBPFUDPStatus               `json:"udp"`
-	Recovery          EBPFRecoveryStatus          `json:"recovery"`
-	Policy            EBPFPolicyStatus            `json:"policy"`
+	Selections        map[string]EBPFBackendSelection `json:"selections"`
+	InstanceID        string                          `json:"instance_id"`
+	CounterSamples    []EBPFCounterSample             `json:"counter_samples"`
+	SchemaVersion     int                             `json:"schema_version"`
+	ObservedAt        time.Time                       `json:"observed_at"`
+	Tag               string                          `json:"tag"`
+	State             string                          `json:"state"`
+	FakeIPICMPReply   bool                            `json:"fakeip_icmp_reply"`
+	WaitingRoles      []string                        `json:"waiting_roles"`
+	WaitingInterfaces []string                        `json:"waiting_interfaces"`
+	Attachments       []EBPFAttachmentDiagnostics     `json:"attachments"`
+	Counters          EBPFCounters                    `json:"counters"`
+	Local             EBPFPathDiagnostics             `json:"local"`
+	Shared            EBPFPathDiagnostics             `json:"shared"`
+	SelfBypass        EBPFSelfBypassDiagnostics       `json:"self_bypass"`
+	TC                EBPFTCStatus                    `json:"tc"`
+	UDP               EBPFUDPStatus                   `json:"udp"`
+	Recovery          EBPFRecoveryStatus              `json:"recovery"`
+	Policy            EBPFPolicyStatus                `json:"policy"`
 }
 
 // EBPFPathDiagnostics describes one configured application scope. It is
@@ -207,16 +228,22 @@ type EBPFTCAssignmentStatus struct {
 }
 
 type EBPFRecoveryStatus struct {
-	CgroupRingbufDrops    uint64     `json:"cgroup_ringbuf_drops"`
-	CgroupQueueOverflows  uint64     `json:"cgroup_queue_overflows"`
-	CgroupQueueOverflowAt *time.Time `json:"cgroup_queue_overflow_at"`
-	LastError             string     `json:"last_error"`
-	CurrentIssue          string     `json:"current_issue"`
-	LastErrorAt           *time.Time `json:"last_error_at"`
-	LastRecoveryAt        *time.Time `json:"last_recovery_at"`
-	Pending               bool       `json:"pending"`
-	Unrecoverable         bool       `json:"unrecoverable"`
-	NextRetryAt           *time.Time `json:"next_retry_at"`
+	CgroupRingbufDropsKnown bool       `json:"cgroup_ringbuf_drops_known"`
+	CgroupDeadlineOverflows uint64     `json:"cgroup_deadline_overflows"`
+	CgroupReaderFailures    uint64     `json:"cgroup_reader_failures"`
+	CgroupSweeps            uint64     `json:"cgroup_sweeps"`
+	CgroupPartialSweeps     uint64     `json:"cgroup_partial_sweeps"`
+	CgroupSweepFailures     uint64     `json:"cgroup_sweep_failures"`
+	CgroupRingbufDrops      uint64     `json:"cgroup_ringbuf_drops"`
+	CgroupQueueOverflows    uint64     `json:"cgroup_queue_overflows"`
+	CgroupQueueOverflowAt   *time.Time `json:"cgroup_queue_overflow_at"`
+	LastError               string     `json:"last_error"`
+	CurrentIssue            string     `json:"current_issue"`
+	LastErrorAt             *time.Time `json:"last_error_at"`
+	LastRecoveryAt          *time.Time `json:"last_recovery_at"`
+	Pending                 bool       `json:"pending"`
+	Unrecoverable           bool       `json:"unrecoverable"`
+	NextRetryAt             *time.Time `json:"next_retry_at"`
 }
 
 type EBPFPolicyStatus struct {
@@ -280,13 +307,14 @@ type EBPFUDPNATDiagnostics struct {
 }
 
 type EBPFAttachmentDiagnostics struct {
-	InterfaceName  string `json:"interface_name"`
-	InterfaceIndex int    `json:"interface_index,omitempty"`
-	Role           string `json:"role"`
-	Framing        string `json:"framing"`
-	Mechanism      string `json:"mechanism"`
-	ICMPEchoReply  bool   `json:"icmp_echo_reply"`
-	Slot           int    `json:"slot"`
+	Selections     map[string]EBPFBackendSelection `json:"selections,omitempty"`
+	InterfaceName  string                          `json:"interface_name"`
+	InterfaceIndex int                             `json:"interface_index,omitempty"`
+	Role           string                          `json:"role"`
+	Framing        string                          `json:"framing"`
+	Mechanism      string                          `json:"mechanism"`
+	ICMPEchoReply  bool                            `json:"icmp_echo_reply"`
+	Slot           int                             `json:"slot"`
 }
 
 type EBPFBypassRuleSetBackendState struct {

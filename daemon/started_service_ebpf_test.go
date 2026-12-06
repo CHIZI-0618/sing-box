@@ -29,6 +29,30 @@ func TestMarshalEBPFCounterSamples(t *testing.T) {
 	}
 }
 
+func TestMarshalEBPFSelectionMetadata(t *testing.T) {
+	source := adapter.EBPFRuntimeDiagnostics{
+		Selections: map[string]adapter.EBPFBackendSelection{"tc.listener": {
+			Requested: "sockmap", Probed: "pass", Verified: true, Selected: "direct", Stage: "registration",
+			FallbackAttempts: []adapter.EBPFSelfBypassFallbackAttempt{{Candidate: "sockmap", Reason: "rejected"}},
+		}},
+		Recovery: adapter.EBPFRecoveryStatus{CgroupRingbufDropsKnown: true, CgroupRingbufDrops: 2, CgroupQueueOverflows: 3, CgroupDeadlineOverflows: 4},
+	}
+	result := marshalEBPFDiagnostics(source)
+	state := result.Selections["tc.listener"]
+	if !state.Verified || state.Selected != "direct" || state.FallbackAttempts[0].Reason != "rejected" ||
+		!result.Recovery.CgroupRingbufDropsKnown || result.Recovery.CgroupRingbufDrops != 2 || result.Recovery.CgroupQueueOverflows != 3 || result.Recovery.CgroupDeadlineOverflows != 4 {
+		t.Fatal("protobuf conversion lost runtime evidence or conflated losses")
+	}
+	maps := marshalEBPFKernelRuntime(adapter.EBPFKernelRuntimeDiagnostics{MapOccupancy: adapter.EBPFMapOccupancyDiagnostics{
+		Maps: []adapter.EBPFMapDiagnostics{{Name: "any_name", Metadata: adapter.EBPFMapSemantics{
+			Purpose: "socket_metadata", Lifecycle: "socket", Observation: "non_observable",
+		}}},
+	}})
+	if maps.MapOccupancy.Maps[0].Metadata.Observation != "non_observable" || maps.MapOccupancy.Maps[0].Metadata.Observable {
+		t.Fatal("protobuf conversion lost owner observability")
+	}
+}
+
 type testEBPFInbound struct {
 	tag         string
 	diagnostics adapter.EBPFRuntimeDiagnostics

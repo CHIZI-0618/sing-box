@@ -56,7 +56,9 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	}
 	// Keep runtime owners alive while their kernel-backed diagnostics are read.
 	runtime := i.runtimeSnapshotLocked()
+	tcBackend := runtime.tcBackend()
 	diagnostics := EBPFDiagnostics{
+		Selections:      make(map[string]adapter.EBPFBackendSelection),
 		InstanceID:      i.diagnosticsInstanceID,
 		SchemaVersion:   adapter.EBPFDiagnosticsSchemaVersion,
 		ObservedAt:      time.Now(),
@@ -69,6 +71,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		diagnostics.Local.DataPlane = i.dataPlanes.local.String()
 		if runtime.selfBypass != nil {
 			selfBypass := runtime.selfBypass.Diagnostics()
+			appendBackendSelections(diagnostics.Selections, "self.", selfBypass.Selections)
 			diagnostics.SelfBypass.Decision = selfBypass.DecisionBackend
 			diagnostics.SelfBypass.Producer = selfBypass.ProducerBackend
 			diagnostics.SelfBypass.Visibility = selfBypass.VisibilityBackend
@@ -97,6 +100,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		}
 	}
 	cgroup := runtime.cgroupBackend.Diagnostics()
+	appendBackendSelections(diagnostics.Selections, "cgroup.", cgroup.Selections)
 	if !cgroup.Closed {
 		diagnostics.Local.CgroupAttachMode = cgroup.AttachMode
 		diagnostics.UDP.CleanupMode = cgroup.UDP.CleanupMode
@@ -120,6 +124,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	if tcDataPlane != nil {
 		diagnostics.Attachments = appendAttachmentDiagnostics(diagnostics.Attachments, tcDataPlane.AttachmentDiagnostics())
 		tc := tcDataPlane.TCDiagnostics()
+		appendBackendSelections(diagnostics.Selections, "tc.", tc.Selections)
 		diagnostics.TC.ListenerLookupMode = tc.ListenerLookupMode
 		diagnostics.TC.UDPListenerLookupMode = tc.UDPListenerLookupMode
 		diagnostics.TC.UDPListenerLookupFallback = tc.UDPListenerLookupFallback
@@ -283,7 +288,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		RetryCount:            i.localBypassRules.retryCount,
 		BackendState:          make(map[string]BypassRuleSetBackendState, 2),
 	}
-	if i.localSocketAssignEnabled() && runtime.tcBackend() != nil {
+	if i.localSocketAssignEnabled() && tcBackend != nil {
 		localState.BackendState["TC"] = BypassRuleSetBackendState{Version: i.localBypassRules.tc.version, Known: i.localBypassRules.tc.known}
 	}
 	if runtime.cgroupBackend != nil {
@@ -300,7 +305,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	if shared := runtime.sharedRewrite; shared != nil && shared.sharedBackendInstance() != nil {
 		sharedState.BackendState["packet_rewrite"] = BypassRuleSetBackendState{Version: i.sharedBypassRules.shared.version, Known: i.sharedBypassRules.shared.known}
 	}
-	if i.sharedSocketAssignEnabled() && runtime.tcBackend() != nil {
+	if i.sharedSocketAssignEnabled() && tcBackend != nil {
 		sharedState.BackendState["TC"] = BypassRuleSetBackendState{Version: i.sharedBypassRules.tc.version, Known: i.sharedBypassRules.tc.known}
 	}
 	diagnostics.Local.BypassRuleSet = localState
@@ -328,10 +333,15 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	}
 	if backend := runtime.cgroupBackend; backend != nil {
 		var sampleError error
-		if drops, err := backend.UDPReleaseNotificationDrops(); err == nil {
-			diagnostics.Recovery.CgroupRingbufDrops = drops
-		} else {
-			sampleError = errors.Join(sampleError, err)
+		if scheduler := i.cgroupRecovery(); scheduler != nil {
+			state := scheduler.Diagnostics()
+			diagnostics.Recovery.CgroupRingbufDropsKnown = state.KernelEventDropsKnown
+			diagnostics.Recovery.CgroupRingbufDrops = state.KernelEventDrops
+			diagnostics.Recovery.CgroupDeadlineOverflows = state.DeadlineOverflows
+			diagnostics.Recovery.CgroupReaderFailures = state.ReaderFailures
+			diagnostics.Recovery.CgroupSweeps = state.Sweeps
+			diagnostics.Recovery.CgroupPartialSweeps = state.PartialSweeps
+			diagnostics.Recovery.CgroupSweepFailures = state.SweepFailures
 		}
 		readStat := func(stat commonEBPF.CgroupUDPStat) uint64 {
 			value, err := backend.UDPReleaseStat(stat)
@@ -357,6 +367,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		sharedRewriteBackend = shared.sharedBackendInstance()
 	}
 	if sharedRewriteBackend != nil {
+		appendBackendSelections(diagnostics.Selections, "shared_rewrite.", sharedRewriteBackend.Selections())
 		var sampleError error
 		if failures, err := sharedRewriteBackend.TokenReservationFailures(); err == nil {
 			diagnostics.Counters.TokenReservationFailures = failures
@@ -368,20 +379,15 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		} else {
 			sampleError = errors.Join(sampleError, err)
 		}
-		// These counters were added after the original alpha.9 library API.
-		// Use an optional capability interface so a sing-box binary built with
-		// the older library remains loadable during the dependency update window.
-		if stats, ok := any(sharedRewriteBackend).(sharedNetworkFragmentPassStats); ok {
-			if passes, err := stats.IngressFragmentPasses(); err == nil {
-				diagnostics.Counters.SharedIngressFragmentPasses = passes
-			} else {
-				sampleError = errors.Join(sampleError, err)
-			}
-			if passes, err := stats.EgressFragmentPasses(); err == nil {
-				diagnostics.Counters.SharedEgressFragmentPasses = passes
-			} else {
-				sampleError = errors.Join(sampleError, err)
-			}
+		if passes, err := sharedRewriteBackend.IngressFragmentPasses(); err == nil {
+			diagnostics.Counters.SharedIngressFragmentPasses = passes
+		} else {
+			sampleError = errors.Join(sampleError, err)
+		}
+		if passes, err := sharedRewriteBackend.EgressFragmentPasses(); err == nil {
+			diagnostics.Counters.SharedEgressFragmentPasses = passes
+		} else {
+			sampleError = errors.Join(sampleError, err)
 		}
 		i.recordCounterSample(&diagnostics, "shared_rewrite", sharedRewriteBackend, sampleError)
 	}
@@ -389,15 +395,15 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	// shared socket_assign) and by the shared packet-rewrite backend at the
 	// same time -- each loads its own copy of the object -- so their counts
 	// are summed rather than one overwriting the other.
-	if (runtime.tcBackend() != nil && runtime.tcBackend().ICMPEchoReplyEnabled()) ||
+	if (tcBackend != nil && tcBackend.ICMPEchoReplyEnabled()) ||
 		(sharedRewriteBackend != nil && sharedRewriteBackend.ICMPEchoReplyEnabled()) {
 		owners := struct {
 			tc     *commonEBPF.TCBackend
 			shared *commonEBPF.SharedPacketRewriteBackend
-		}{runtime.tcBackend(), sharedRewriteBackend}
+		}{tcBackend, sharedRewriteBackend}
 		i.recordCounterSample(&diagnostics, "fakeip_icmp", owners, addFakeIPICMPCounters(&diagnostics.Counters, owners.tc, owners.shared))
 	}
-	if tcBackend := runtime.tcBackend(); tcBackend != nil {
+	if tcBackend != nil {
 		stats, err := tcBackend.Stats()
 		i.recordCounterSample(&diagnostics, "tc", tcBackend, err)
 		if err == nil {
@@ -433,7 +439,10 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 
 func appendAttachmentDiagnostics(target []EBPFAttachmentDiagnostics, attachments []commonEBPF.AttachmentInfo) []EBPFAttachmentDiagnostics {
 	for _, attachment := range attachments {
+		selections := make(map[string]adapter.EBPFBackendSelection, len(attachment.Selections))
+		appendBackendSelections(selections, "", attachment.Selections)
 		target = append(target, EBPFAttachmentDiagnostics{
+			Selections:     selections,
 			InterfaceName:  attachment.InterfaceName,
 			InterfaceIndex: attachment.InterfaceIndex,
 			Role:           attachment.Role,
@@ -444,6 +453,20 @@ func appendAttachmentDiagnostics(target []EBPFAttachmentDiagnostics, attachments
 		})
 	}
 	return target
+}
+
+func appendBackendSelections(target map[string]adapter.EBPFBackendSelection, prefix string, states commonEBPF.BackendSelections) {
+	for name, state := range states {
+		attempts := make([]adapter.EBPFSelfBypassFallbackAttempt, len(state.FallbackAttempts))
+		for n, attempt := range state.FallbackAttempts {
+			attempts[n] = adapter.EBPFSelfBypassFallbackAttempt(attempt)
+		}
+		target[prefix+name] = adapter.EBPFBackendSelection{
+			Requested: state.Requested, Probed: state.Probed, Verified: state.Verified,
+			Selected: state.Selected, Stage: state.Stage, FallbackReason: state.FallbackReason,
+			FallbackAttempts: attempts,
+		}
+	}
 }
 
 type counterSourceIdentity struct {
@@ -546,11 +569,6 @@ func attachmentHasInterface(attachments []EBPFAttachmentDiagnostics, interfaceNa
 		}
 	}
 	return false
-}
-
-type sharedNetworkFragmentPassStats interface {
-	IngressFragmentPasses() (uint64, error)
-	EgressFragmentPasses() (uint64, error)
 }
 
 type fakeIPICMPCounterSource interface {

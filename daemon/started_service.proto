@@ -864,6 +864,26 @@ message EBPFMapDiagnostics {
   string allocationMode = 16;
   string occupancyReason = 17;
   repeated EBPFMapEntryCount entryBreakdown = 18;
+  EBPFMapSemantics metadata = 19;
+}
+
+message EBPFMapSemantics {
+  string purpose = 1;
+  string lifecycle = 2;
+  bool observable = 3;
+  string observation = 4;
+  uint32 warningPercent = 5;
+  uint32 criticalPercent = 6;
+}
+
+message EBPFBackendSelection {
+  string requested = 1;
+  string probed = 2;
+  bool verified = 3;
+  string selected = 4;
+  string stage = 5;
+  string fallbackReason = 6;
+  repeated EBPFSelfBypassFallbackAttempt fallbackAttempts = 7;
 }
 
 message EBPFMapEntryCount {
@@ -891,6 +911,7 @@ message EBPFInboundDiagnostics {
   EBPFUDPStatus udp = 115;
   EBPFRecoveryStatus recovery = 116;
   EBPFPolicyStatus policy = 117;
+  map<string, EBPFBackendSelection> selections = 118;
   bool fakeIPICMPReply = 9;
   repeated string waitingRoles = 60;
   repeated string waitingInterfaces = 61;
@@ -1007,6 +1028,12 @@ message EBPFRecoveryStatus {
   uint64 cgroupRingbufDrops = 8;
   uint64 cgroupQueueOverflows = 9;
   optional int64 cgroupQueueOverflowAt = 10;
+  uint64 cgroupDeadlineOverflows = 11;
+  uint64 cgroupReaderFailures = 12;
+  uint64 cgroupSweeps = 13;
+  uint64 cgroupPartialSweeps = 14;
+  uint64 cgroupSweepFailures = 15;
+  bool cgroupRingbufDropsKnown = 16;
 }
 
 message EBPFPolicyStatus {
@@ -1029,6 +1056,7 @@ message EBPFAttachmentDiagnostics {
   string mechanism = 5;
   bool icmpEchoReply = 6;
   int32 slot = 7;
+  map<string, EBPFBackendSelection> selections = 8;
 }
 
 message EBPFBypassRuleSetBackendState {

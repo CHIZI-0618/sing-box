@@ -6,6 +6,8 @@ import (
 	"context"
 	"slices"
 	"time"
+
+	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 )
 
 // tcInterfaceHealthCheck is the cheap, read-only watchdog stage. It uses the
@@ -146,7 +148,7 @@ func (i *Inbound) updateTCInterfaces(ctx context.Context) (outcome tcUpdateOutco
 			}
 		} else {
 			outcome.sharedRewrite = tcSharedRewriteSettled
-			if attachments := sharedDataPlane.AttachmentDiagnostics(); !slices.Equal(previous, attachments) {
+			if attachments := sharedDataPlane.AttachmentDiagnostics(); !slices.EqualFunc(previous, attachments, commonEBPF.AttachmentInfo.Equal) {
 				i.logger.Debug("eBPF ", ebpfStructuredEvent("shared_attachments_changed", map[string]any{
 					"previous": previous,
 					"current":  attachments,
@@ -199,7 +201,7 @@ func (i *Inbound) updateTCInterfaces(ctx context.Context) (outcome tcUpdateOutco
 		outcome.general = tcSharedRewriteRecoverable
 	}
 	attachments := i.tcAttachmentDiagnostics()
-	if !slices.Equal(previousAttachments, attachments) {
+	if !slices.EqualFunc(previousAttachments, attachments, commonEBPF.AttachmentInfo.Equal) {
 		i.logger.Info("eBPF ", ebpfStructuredEvent("tc_attachments_changed", map[string]any{
 			"previous":           previousAttachments,
 			"current":            attachments,

@@ -64,6 +64,30 @@ func TestCounterSampleValidityAndInstanceIdentity(t *testing.T) {
 	}
 }
 
+func TestBackendSelectionSnapshotIsolation(t *testing.T) {
+	states := commonEBPF.BackendSelections{"listener": {
+		Requested: "sockmap", Probed: "pass", Selected: "direct", Verified: true, Stage: "registration",
+		FallbackAttempts: []commonEBPF.SelfBypassFallbackAttempt{{Candidate: "sockmap", Reason: "rejected"}},
+	}}
+	selections := make(map[string]adapter.EBPFBackendSelection)
+	appendBackendSelections(selections, "tc.", states)
+	api := diagnosticsForAPI(EBPFDiagnostics{
+		Selections:  selections,
+		Attachments: []EBPFAttachmentDiagnostics{{Selections: selections}},
+	})
+	selection := selections["tc.listener"]
+	selection.FallbackAttempts[0].Reason = "mutated"
+	selections["tc.listener"] = selection
+	for _, snapshot := range []map[string]adapter.EBPFBackendSelection{api.Selections, api.Attachments[0].Selections} {
+		if snapshot["tc.listener"].Selected != "direct" || snapshot["tc.listener"].FallbackAttempts[0].Reason != "rejected" {
+			t.Fatal("API snapshot aliases live selection state")
+		}
+	}
+	if states["listener"].FallbackAttempts[0].Reason != "rejected" {
+		t.Fatal("adapter conversion aliases the library state")
+	}
+}
+
 func TestKernelRuntimeCancellationWhileAnotherRequestRuns(t *testing.T) {
 	i := &Inbound{}
 	i.kernelRuntimeAPIOnce.Do(func() { i.kernelRuntimeAPIGate = make(chan struct{}, 1) })
@@ -283,8 +307,8 @@ func TestEBPFDiagnosticsIncludesEffectiveTCState(t *testing.T) {
 }
 
 func TestEBPFDiagnosticsSchemaVersionIncludesEffectiveRuntimeFields(t *testing.T) {
-	if adapter.EBPFDiagnosticsSchemaVersion != 36 {
-		t.Fatalf("schema version = %d, want 36 after UDP SK_LOOKUP diagnostics update", adapter.EBPFDiagnosticsSchemaVersion)
+	if adapter.EBPFDiagnosticsSchemaVersion != 37 {
+		t.Fatalf("schema version = %d, want 37 after backend selection metadata update", adapter.EBPFDiagnosticsSchemaVersion)
 	}
 	diagnostics := diagnosticsForAPI(EBPFDiagnostics{
 		SchemaVersion: adapter.EBPFDiagnosticsSchemaVersion,
@@ -292,8 +316,8 @@ func TestEBPFDiagnosticsSchemaVersionIncludesEffectiveRuntimeFields(t *testing.T
 			CgroupAttachMode: "link_create",
 		},
 	})
-	if diagnostics.SchemaVersion != 36 {
-		t.Fatalf("diagnostics schema version = %d, want 36", diagnostics.SchemaVersion)
+	if diagnostics.SchemaVersion != 37 {
+		t.Fatalf("diagnostics schema version = %d, want 37", diagnostics.SchemaVersion)
 	}
 }
 
