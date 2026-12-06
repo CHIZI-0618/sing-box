@@ -206,6 +206,7 @@ func (l *Listener) UDPReadDiagnostics() (udpio.OOBPacketBatchReadDiagnostics, bo
 }
 
 func (l *Listener) loopUDPInOOBBatch(handler oobPacketBatchHandler, reader udpio.OOBPacketBatchReadWaiter) {
+	batchSize := sBufio.DefaultPacketReadBatchSize
 	for {
 		buffers, oobs, sources, err := reader.WaitReadOOBPackets()
 		if err != nil {
@@ -217,7 +218,11 @@ func (l *Listener) loopUDPInOOBBatch(handler oobPacketBatchHandler, reader udpio
 			l.logger.Error("UDP listener closed: ", err)
 			return
 		}
+		fullBatch := len(buffers) >= batchSize
 		handler.NewOOBPacketBatch(buffers, oobs, sources)
+		if fullBatch {
+			runtime.Gosched()
+		}
 	}
 }
 

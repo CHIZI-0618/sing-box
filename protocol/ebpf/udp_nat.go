@@ -354,23 +354,17 @@ func (c *udpNATConn) newPacketBufferBatch(buffers []*buf.Buffer, destinations []
 	c.handlerAccess.RUnlock()
 }
 
-// enqueuePacketLocked requires handlerAccess and packetAccess to remain
-// read-locked so SetHandler cannot finish draining the queue before this packet
-// is visible and Close cannot finish draining before it is enqueued.
+// enqueuePacketLocked requires handlerAccess read-locked and packetAccess
+// locked. Account for the retained allocation, including zero-length packets.
 func (c *udpNATConn) enqueuePacketLocked(buffer *buf.Buffer, destination M.Socksaddr) {
-	packet := N.NewPacketBuffer()
-	*packet = N.PacketBuffer{
-		Buffer:      buffer,
-		Destination: destination,
-	}
-	cost := udpNATPacketMemoryCost(packet)
-	if c.queuedBytes+int64(cost) > udpNATSessionQueueLimit || !c.service.reserveQueueBytes(int64(cost)) {
+	packet := udpNATPacket{buffer: buffer, destination: destination}
+	cost := packet.memoryCost()
+	if c.queuedBytes+cost > udpNATSessionQueueLimit || !c.service.reserveQueueBytes(cost) {
 		c.service.queueDrops.Add(1)
 		buffer.Release()
-		N.PutPacketBuffer(packet)
 		return
 	}
-	c.queuedBytes += int64(cost)
+	c.queuedBytes += cost
 	c.packetQueue = append(c.packetQueue, packet)
 	c.service.queueDepth.Add(1)
 	select {
@@ -379,29 +373,61 @@ func (c *udpNATConn) enqueuePacketLocked(buffer *buf.Buffer, destination M.Socks
 	}
 }
 
-func (c *udpNATConn) dequeuePacket(packet *N.PacketBuffer) {
-	c.packetAccess.Lock()
-	c.dequeuePacketLocked(packet)
-	c.packetAccess.Unlock()
-}
-
-func (c *udpNATConn) dequeuePacketLocked(packet *N.PacketBuffer) {
-	cost := int64(udpNATPacketMemoryCost(packet))
-	if c.queuedBytes >= cost {
-		c.queuedBytes -= cost
-	} else {
-		c.queuedBytes = 0
+// dequeuePacketLocked releases the reservation before Copy or a handler can
+// release/replace the buffer. No buffer owned by a reader is inspected again.
+func (c *udpNATConn) dequeuePacketLocked() (udpNATPacket, bool) {
+	if c.packetHead == len(c.packetQueue) {
+		return udpNATPacket{}, false
 	}
+	packet := c.packetQueue[c.packetHead]
+	c.packetQueue[c.packetHead] = udpNATPacket{}
+	c.packetHead++
+	if c.packetHead == len(c.packetQueue) {
+		c.packetQueue = c.packetQueue[:0]
+		c.packetHead = 0
+	} else if c.packetHead >= len(c.packetQueue)/2 {
+		remaining := copy(c.packetQueue, c.packetQueue[c.packetHead:])
+		clear(c.packetQueue[remaining:])
+		c.packetQueue = c.packetQueue[:remaining]
+		c.packetHead = 0
+	}
+	cost := packet.memoryCost()
+	c.queuedBytes -= cost
 	c.service.queuedBytes.Add(-cost)
 	c.service.queueDepth.Add(-1)
-	N.PutPacketBuffer(packet)
+	return packet, true
 }
 
-func udpNATPacketMemoryCost(packet *N.PacketBuffer) int {
-	if packet == nil || packet.Buffer == nil {
-		return int(unsafe.Sizeof(N.PacketBuffer{}))
+type udpNATPacket struct {
+	buffer      *buf.Buffer
+	destination M.Socksaddr
+}
+
+func (p udpNATPacket) memoryCost() int64 {
+	return int64(p.buffer.RawCap()) + int64(unsafe.Sizeof(p)) + int64(unsafe.Sizeof(*p.buffer))
+}
+
+func (c *udpNATConn) waitPacket() (udpNATPacket, error) {
+	for {
+		select {
+		case <-c.readDeadline.Wait():
+			return udpNATPacket{}, os.ErrDeadlineExceeded
+		default:
+		}
+		c.packetAccess.Lock()
+		packet, loaded := c.dequeuePacketLocked()
+		c.packetAccess.Unlock()
+		if loaded {
+			return packet, nil
+		}
+		select {
+		case <-c.packetSignal:
+		case <-c.doneChan:
+			return udpNATPacket{}, io.ErrClosedPipe
+		case <-c.readDeadline.Wait():
+			return udpNATPacket{}, os.ErrDeadlineExceeded
+		}
 	}
-	return packet.Buffer.RawCap() + int(unsafe.Sizeof(*packet)) + int(unsafe.Sizeof(*packet.Buffer))
 }
 
 func (s *udpNATService) reserveQueueBytes(cost int64) bool {
@@ -469,11 +495,11 @@ func (s *udpNATService) diagnostics() UDPNATDiagnostics {
 	}
 	metrics := s.cache.Metrics()
 	return UDPNATDiagnostics{
-		ActiveSessions:                 s.cache.Len(),
-		CreatedSessions:                s.createdSessions.Load(),
-		CapacityEvictions:              metrics.Evictions,
-		QueueDrops:                     s.queueDrops.Load(),
-		QueueDepth:                     max(s.queueDepth.Load(), 0),
+		ActiveSessions:    s.cache.Len(),
+		CreatedSessions:   s.createdSessions.Load(),
+		CapacityEvictions: metrics.Evictions,
+		QueueDrops:        s.queueDrops.Load(),
+		QueueDepth:        max(s.queueDepth.Load(), 0),
 		// QueueCapacity is retained for wire compatibility; queue admission is
 		// byte-based now, so it has no packet-count limit.
 		QueueCapacity:                  0,
@@ -551,8 +577,9 @@ type udpNATConn struct {
 	localAddr       M.Socksaddr
 	handlerAccess   sync.RWMutex
 	handler         N.UDPHandlerEx
-	packetAccess    sync.RWMutex
-	packetQueue     []*N.PacketBuffer
+	packetAccess    sync.Mutex
+	packetQueue     []udpNATPacket
+	packetHead      int
 	packetSignal    chan struct{}
 	queuedBytes     int64
 	closeOnce       sync.Once
@@ -572,33 +599,13 @@ var (
 )
 
 func (c *udpNATConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
-	for {
-		c.packetAccess.Lock()
-		if len(c.packetQueue) > 0 {
-			packet := c.packetQueue[0]
-			c.packetQueue[0] = nil
-			c.packetQueue = c.packetQueue[1:]
-			c.packetAccess.Unlock()
-			original := packet.Buffer
-			_, err := buffer.ReadOnceFrom(original)
-			destination := packet.Destination
-			c.dequeuePacket(packet)
-			original.Release()
-			return destination, err
-		}
-		closed := c.isClosed()
-		c.packetAccess.Unlock()
-		if closed {
-			return M.Socksaddr{}, io.ErrClosedPipe
-		}
-		select {
-		case <-c.packetSignal:
-		case <-c.doneChan:
-			return M.Socksaddr{}, io.ErrClosedPipe
-		case <-c.readDeadline.Wait():
-			return M.Socksaddr{}, os.ErrDeadlineExceeded
-		}
+	packet, err := c.waitPacket()
+	if err != nil {
+		return M.Socksaddr{}, err
 	}
+	defer packet.buffer.Release()
+	_, err = buffer.ReadOnceFrom(packet.buffer)
+	return packet.destination, err
 }
 
 func (c *udpNATConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) error {
@@ -690,35 +697,14 @@ func (c *udpNATConn) InitializeReadWaiter(options N.ReadWaitOptions) bool {
 }
 
 func (c *udpNATConn) WaitReadPacket() (*buf.Buffer, M.Socksaddr, error) {
-	for {
-		c.packetAccess.Lock()
-		if len(c.packetQueue) > 0 {
-			packet := c.packetQueue[0]
-			c.packetQueue[0] = nil
-			c.packetQueue = c.packetQueue[1:]
-			c.packetAccess.Unlock()
-			original := packet.Buffer
-			buffer := c.readWaitOptions.Copy(original)
-			destination := packet.Destination
-			c.dequeuePacket(packet)
-			if buffer != original {
-				original.Release()
-			}
-			return buffer, destination, nil
-		}
-		closed := c.isClosed()
-		c.packetAccess.Unlock()
-		if closed {
-			return nil, M.Socksaddr{}, io.ErrClosedPipe
-		}
-		select {
-		case <-c.packetSignal:
-		case <-c.doneChan:
-			return nil, M.Socksaddr{}, io.ErrClosedPipe
-		case <-c.readDeadline.Wait():
-			return nil, M.Socksaddr{}, os.ErrDeadlineExceeded
-		}
+	packet, err := c.waitPacket()
+	if err != nil {
+		return nil, M.Socksaddr{}, err
 	}
+	c.handlerAccess.RLock()
+	options := c.readWaitOptions
+	c.handlerAccess.RUnlock()
+	return options.Copy(packet.buffer), packet.destination, nil
 }
 
 func (c *udpNATConn) CreatePacketBatchReadWaiter() (N.PacketBatchReadWaiter, bool) {
@@ -730,7 +716,10 @@ func (c *udpNATConn) WaitReadPackets() ([]*buf.Buffer, []M.Socksaddr, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	batchSize := c.readWaitOptions.BatchSize
+	c.handlerAccess.RLock()
+	options := c.readWaitOptions
+	c.handlerAccess.RUnlock()
+	batchSize := options.BatchSize
 	if batchSize <= 0 {
 		batchSize = 1
 	}
@@ -738,24 +727,13 @@ func (c *udpNATConn) WaitReadPackets() ([]*buf.Buffer, []M.Socksaddr, error) {
 	destinations := []M.Socksaddr{destination}
 	for len(buffers) < batchSize {
 		c.packetAccess.Lock()
-		if len(c.packetQueue) > 0 {
-			packet := c.packetQueue[0]
-			c.packetQueue[0] = nil
-			c.packetQueue = c.packetQueue[1:]
-			c.packetAccess.Unlock()
-			original := packet.Buffer
-			buffers = append(buffers, c.readWaitOptions.Copy(original))
-			destinations = append(destinations, packet.Destination)
-			c.dequeuePacket(packet)
-			if buffers[len(buffers)-1] != original {
-				original.Release()
-			}
-			continue
-		}
+		packet, loaded := c.dequeuePacketLocked()
 		c.packetAccess.Unlock()
-		{
-			return buffers, destinations, nil
+		if !loaded {
+			break
 		}
+		buffers = append(buffers, options.Copy(packet.buffer))
+		destinations = append(destinations, packet.destination)
 	}
 	return buffers, destinations, nil
 }
@@ -774,27 +752,21 @@ func (c *udpNATConn) SetHandler(handler N.UDPHandlerEx) {
 	c.handler = handler
 	c.readWaitOptions = N.NewReadWaitOptions(nil, handler)
 	readWaitOptions := c.readWaitOptions
-	var queuedPackets []*N.PacketBuffer
-	queuedPackets = append(queuedPackets, c.packetQueue...)
-	c.packetQueue = c.packetQueue[:0]
+	queuedPackets := c.packetQueue[c.packetHead:]
+	c.service.queuedBytes.Add(-c.queuedBytes)
+	c.service.queueDepth.Add(-int64(len(queuedPackets)))
+	c.queuedBytes = 0
+	c.packetQueue = nil
+	c.packetHead = 0
 	c.packetAccess.Unlock()
 	c.handlerAccess.Unlock()
 	for _, packet := range queuedPackets {
 		if c.isClosed() {
-			original := packet.Buffer
-			c.dequeuePacket(packet)
-			original.Release()
+			packet.buffer.Release()
 			continue
 		}
-		original := packet.Buffer
-		buffer := readWaitOptions.Copy(original)
-		handler.NewPacketEx(buffer, packet.Destination)
-		c.dequeuePacket(packet)
-		if buffer != original {
-			original.Release()
-		}
+		handler.NewPacketEx(readWaitOptions.Copy(packet.buffer), packet.destination)
 	}
-	return
 }
 
 func (c *udpNATConn) Timeout() time.Duration {
@@ -837,22 +809,19 @@ func (c *udpNATConn) close() {
 		c.service.unregisterReleaseConnection(c)
 		c.handlerAccess.Lock()
 		c.packetAccess.Lock()
-		for _, packet := range c.packetQueue {
-			original := packet.Buffer
-			c.dequeuePacketLocked(packet)
-			original.Release()
+		for {
+			packet, loaded := c.dequeuePacketLocked()
+			if !loaded {
+				break
+			}
+			packet.buffer.Release()
 		}
-		c.packetQueue = c.packetQueue[:0]
+		c.packetQueue = nil
 		handler := c.handler
 		close(c.doneChan)
 		c.packetAccess.Unlock()
 		c.handlerAccess.Unlock()
-		select {
-		case c.packetSignal <- struct{}{}:
-		default:
-		}
 		_ = common.Close(handler)
-		return
 	})
 }
 

@@ -298,8 +298,9 @@ func TestUDPNATOwnedPacketReleasedWhenQueueIsFull(t *testing.T) {
 	}
 	connection := receiveUDPNATTestConnection(t, connections)
 	natConn := connection.conn.(*udpNATConn)
-	if len(natConn.packetQueue) == 0 || len(natConn.packetQueue) >= 100 {
-		t.Fatalf("packet queue length = %d, want a byte-bounded partial queue", len(natConn.packetQueue))
+	queued := int(service.diagnostics().QueueDepth)
+	if queued == 0 || queued >= 100 {
+		t.Fatalf("packet queue length = %d, want a byte-bounded partial queue", queued)
 	}
 	overflow := buf.NewPacket()
 	_, _ = overflow.WriteString("overflow")
@@ -309,17 +310,17 @@ func TestUDPNATOwnedPacketReleasedWhenQueueIsFull(t *testing.T) {
 	}
 	if diagnostics := service.diagnostics(); diagnostics.QueueDrops == 0 {
 		t.Fatalf("queue drops = %d, want at least one byte-budget drop", diagnostics.QueueDrops)
-	} else if diagnostics.QueueDepth != int64(len(natConn.packetQueue)) {
-		t.Fatalf("queue diagnostics = depth %d, want %d", diagnostics.QueueDepth, len(natConn.packetQueue))
+	} else if diagnostics.QueueDepth != int64(queued) {
+		t.Fatalf("queue diagnostics = depth %d, want %d", diagnostics.QueueDepth, queued)
 	}
-	for len(natConn.packetQueue) > 0 {
+	for {
 		natConn.packetAccess.Lock()
-		packet := natConn.packetQueue[0]
-		natConn.packetQueue[0] = nil
-		natConn.packetQueue = natConn.packetQueue[1:]
+		packet, loaded := natConn.dequeuePacketLocked()
 		natConn.packetAccess.Unlock()
-		packet.Buffer.Release()
-		natConn.dequeuePacket(packet)
+		if !loaded {
+			break
+		}
+		packet.buffer.Release()
 	}
 	if diagnostics := service.diagnostics(); diagnostics.QueueDepth != 0 {
 		t.Fatalf("queue drain diagnostics = depth %d, want 0", diagnostics.QueueDepth)
