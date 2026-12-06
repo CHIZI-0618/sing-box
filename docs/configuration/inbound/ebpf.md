@@ -114,6 +114,19 @@ Local `socket_assign` and either shared data plane can answer traffic on their o
 preserves TCP **and** UDP tuples in a private namespace. Migrate the old local
 name `tc` to `socket_assign`; it is not an alias.
 
+On kernels that can attach `BPF_PROG_TYPE_SK_LOOKUP` to a network namespace,
+UDP delivery may use an optional private-namespace listener lookup fast path.
+The runtime requires a successful object load, listener registration, and
+namespace link attach before selecting it; otherwise it keeps the TC lookup
+path. The effective path is reported as `sk_lookup`, `sockmap`, or `direct` in
+runtime diagnostics.
+
+The TC UDP listener consumes packets in batches. Within one receive batch,
+repeated tuple assignments use a bounded cache after the first kernel-map
+lookup; the cache is discarded at the end of the batch and is guarded by the
+assignment generation. Diagnostics expose cache hits and misses so a device
+can be evaluated with its actual traffic pattern.
+
 | Local | Shared | Mechanisms |
 | --- | --- | --- |
 | cgroup | packet_rewrite | Socket-address + Ethernet packet rewrite; no assignment namespace |

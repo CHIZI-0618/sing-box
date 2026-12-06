@@ -68,6 +68,16 @@ func marshalEBPFKernelRuntime(source adapter.EBPFKernelRuntimeDiagnostics) *EBPF
 }
 
 func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundDiagnostics {
+	udpReceive := make([]*EBPFUDPReceiveDiagnostics, 0, len(source.UDP.Receive))
+	for _, receive := range source.UDP.Receive {
+		udpReceive = append(udpReceive, &EBPFUDPReceiveDiagnostics{
+			Listener: receive.Listener, GroEnabled: receive.GROEnabled, ReadBuffer: int64(receive.ReadBuffer),
+			BatchSize: int64(receive.BatchSize), MaxBatch: receive.MaxBatch, PartialBatches: receive.PartialBatches,
+			KernelDrops: receive.KernelDrops, ReadBatches: receive.ReadBatches, FullBatches: receive.FullBatches,
+			ReceivedMessages: receive.ReceivedMessages, Datagrams: receive.Datagrams,
+			GroPackets: receive.GROPackets, GroSegments: receive.GROSegments, Truncated: receive.Truncated,
+		})
+	}
 	destination := &EBPFInboundDiagnostics{
 		InstanceID: source.InstanceID,
 		ObservedAt: source.ObservedAt.UnixMilli(),
@@ -95,7 +105,7 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			CookieFallbacks:  source.SelfBypass.CookieFallbacks,
 		},
 		Tc: &EBPFTCStatus{
-			BackendMode: source.TC.BackendMode, ListenerLookupMode: source.TC.ListenerLookupMode,
+			BackendMode: source.TC.BackendMode, ListenerLookupMode: source.TC.ListenerLookupMode, UdpListenerLookupMode: source.TC.UDPListenerLookupMode, UdpListenerLookupFallback: source.TC.UDPListenerLookupFallback,
 			AttachmentMode: source.TC.AttachmentMode, DeliveryInterface: source.TC.DeliveryInterface,
 			DeliveryInterfaceIndex: int32(source.TC.DeliveryInterfaceIndex), NetworkNamespace: source.TC.NetworkNamespace,
 			RoutingMark: source.TC.RoutingMark, RoutingTable: int32(source.TC.RoutingTable),
@@ -128,9 +138,12 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			RecoveryMode: source.UDP.RecoveryMode, MapPressure: source.UDP.MapPressure,
 			NetworkGeneration: source.UDP.NetworkGeneration, ReleaseObserver: source.UDP.ReleaseObserver,
 			ReleaseFallbackReason: source.UDP.ReleaseFallbackReason, ReleaseProgram: source.UDP.ReleaseProgram,
+			Receive: udpReceive,
 			Nat: &EBPFUDPNATDiagnostics{
 				ActiveSessions: int64(source.UDP.NAT.ActiveSessions), CreatedSessions: source.UDP.NAT.CreatedSessions,
 				CapacityEvictions: source.UDP.NAT.CapacityEvictions, QueueDrops: source.UDP.NAT.QueueDrops,
+				QueueDepth: int64(source.UDP.NAT.QueueDepth), QueueCapacity: int64(source.UDP.NAT.QueueCapacity),
+				WriteCalls: source.UDP.NAT.WriteCalls, WriteBatches: source.UDP.NAT.WriteBatches, WritePackets: source.UDP.NAT.WritePackets,
 				SocketReleaseEvents: source.UDP.NAT.SocketReleaseEvents, SocketReleaseMatched: source.UDP.NAT.SocketReleaseMatched,
 				PendingReleaseCapacityRejected: source.UDP.NAT.PendingReleaseCapacityRejected,
 				RedirectAdmissionFailures:      source.UDP.NAT.RedirectAdmissionFailures,
@@ -165,6 +178,8 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 		WaitingInterfaces: source.WaitingInterfaces,
 		Counters: &EBPFCounters{
 			AssignmentLookupFailures:      source.Counters.AssignmentLookupFailures,
+			AssignmentLookupMissing:       source.Counters.AssignmentLookupMissing,
+			AssignmentLookupStale:         source.Counters.AssignmentLookupStale,
 			TcSocketLookupFailures:        source.Counters.TCSocketLookupFailures,
 			TcSKAssignFailures:            source.Counters.TCSKAssignFailures,
 			TcAssignmentUpdateFailures:    source.Counters.TCAssignmentUpdateFailures,

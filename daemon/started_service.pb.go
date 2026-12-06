@@ -8451,29 +8451,31 @@ func (x *EBPFSelfBypassDiagnostics) GetFallbackAttempts() []*EBPFSelfBypassFallb
 }
 
 type EBPFTCStatus struct {
-	state                  protoimpl.MessageState  `protogen:"open.v1"`
-	BackendMode            string                  `protobuf:"bytes,1,opt,name=backendMode,proto3" json:"backendMode,omitempty"`
-	ListenerLookupMode     string                  `protobuf:"bytes,2,opt,name=listenerLookupMode,proto3" json:"listenerLookupMode,omitempty"`
-	AttachmentMode         string                  `protobuf:"bytes,3,opt,name=attachmentMode,proto3" json:"attachmentMode,omitempty"`
-	DeliveryInterface      string                  `protobuf:"bytes,4,opt,name=deliveryInterface,proto3" json:"deliveryInterface,omitempty"`
-	DeliveryInterfaceIndex int32                   `protobuf:"varint,5,opt,name=deliveryInterfaceIndex,proto3" json:"deliveryInterfaceIndex,omitempty"`
-	NetworkNamespace       string                  `protobuf:"bytes,6,opt,name=networkNamespace,proto3" json:"networkNamespace,omitempty"`
-	RoutingMark            uint32                  `protobuf:"varint,7,opt,name=routingMark,proto3" json:"routingMark,omitempty"`
-	RoutingTable           int32                   `protobuf:"varint,8,opt,name=routingTable,proto3" json:"routingTable,omitempty"`
-	RoutingPriority        int32                   `protobuf:"varint,9,opt,name=routingPriority,proto3" json:"routingPriority,omitempty"`
-	RoutingSlot            int32                   `protobuf:"varint,10,opt,name=routingSlot,proto3" json:"routingSlot,omitempty"`
-	AttachmentCount        int32                   `protobuf:"varint,11,opt,name=attachmentCount,proto3" json:"attachmentCount,omitempty"`
-	RetiredAttachmentCount int32                   `protobuf:"varint,12,opt,name=retiredAttachmentCount,proto3" json:"retiredAttachmentCount,omitempty"`
-	RetiredDeliveryCount   int32                   `protobuf:"varint,13,opt,name=retiredDeliveryCount,proto3" json:"retiredDeliveryCount,omitempty"`
-	RequiresRebuild        bool                    `protobuf:"varint,14,opt,name=requiresRebuild,proto3" json:"requiresRebuild,omitempty"`
-	HealthStatus           string                  `protobuf:"bytes,15,opt,name=healthStatus,proto3" json:"healthStatus,omitempty"`
-	LastHealthCheckAt      *int64                  `protobuf:"varint,16,opt,name=lastHealthCheckAt,proto3,oneof" json:"lastHealthCheckAt,omitempty"`
-	LastReconcileAt        *int64                  `protobuf:"varint,17,opt,name=lastReconcileAt,proto3,oneof" json:"lastReconcileAt,omitempty"`
-	NetworkGeneration      uint64                  `protobuf:"varint,18,opt,name=networkGeneration,proto3" json:"networkGeneration,omitempty"`
-	Assignment             *EBPFTCAssignmentStatus `protobuf:"bytes,19,opt,name=assignment,proto3" json:"assignment,omitempty"`
-	Returns                *EBPFTCReturnStatus     `protobuf:"bytes,20,opt,name=returns,proto3" json:"returns,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	state                     protoimpl.MessageState  `protogen:"open.v1"`
+	BackendMode               string                  `protobuf:"bytes,1,opt,name=backendMode,proto3" json:"backendMode,omitempty"`
+	ListenerLookupMode        string                  `protobuf:"bytes,2,opt,name=listenerLookupMode,proto3" json:"listenerLookupMode,omitempty"`
+	AttachmentMode            string                  `protobuf:"bytes,3,opt,name=attachmentMode,proto3" json:"attachmentMode,omitempty"`
+	DeliveryInterface         string                  `protobuf:"bytes,4,opt,name=deliveryInterface,proto3" json:"deliveryInterface,omitempty"`
+	DeliveryInterfaceIndex    int32                   `protobuf:"varint,5,opt,name=deliveryInterfaceIndex,proto3" json:"deliveryInterfaceIndex,omitempty"`
+	NetworkNamespace          string                  `protobuf:"bytes,6,opt,name=networkNamespace,proto3" json:"networkNamespace,omitempty"`
+	RoutingMark               uint32                  `protobuf:"varint,7,opt,name=routingMark,proto3" json:"routingMark,omitempty"`
+	RoutingTable              int32                   `protobuf:"varint,8,opt,name=routingTable,proto3" json:"routingTable,omitempty"`
+	RoutingPriority           int32                   `protobuf:"varint,9,opt,name=routingPriority,proto3" json:"routingPriority,omitempty"`
+	RoutingSlot               int32                   `protobuf:"varint,10,opt,name=routingSlot,proto3" json:"routingSlot,omitempty"`
+	AttachmentCount           int32                   `protobuf:"varint,11,opt,name=attachmentCount,proto3" json:"attachmentCount,omitempty"`
+	RetiredAttachmentCount    int32                   `protobuf:"varint,12,opt,name=retiredAttachmentCount,proto3" json:"retiredAttachmentCount,omitempty"`
+	RetiredDeliveryCount      int32                   `protobuf:"varint,13,opt,name=retiredDeliveryCount,proto3" json:"retiredDeliveryCount,omitempty"`
+	RequiresRebuild           bool                    `protobuf:"varint,14,opt,name=requiresRebuild,proto3" json:"requiresRebuild,omitempty"`
+	HealthStatus              string                  `protobuf:"bytes,15,opt,name=healthStatus,proto3" json:"healthStatus,omitempty"`
+	LastHealthCheckAt         *int64                  `protobuf:"varint,16,opt,name=lastHealthCheckAt,proto3,oneof" json:"lastHealthCheckAt,omitempty"`
+	LastReconcileAt           *int64                  `protobuf:"varint,17,opt,name=lastReconcileAt,proto3,oneof" json:"lastReconcileAt,omitempty"`
+	NetworkGeneration         uint64                  `protobuf:"varint,18,opt,name=networkGeneration,proto3" json:"networkGeneration,omitempty"`
+	Assignment                *EBPFTCAssignmentStatus `protobuf:"bytes,19,opt,name=assignment,proto3" json:"assignment,omitempty"`
+	Returns                   *EBPFTCReturnStatus     `protobuf:"bytes,20,opt,name=returns,proto3" json:"returns,omitempty"`
+	UdpListenerLookupMode     string                  `protobuf:"bytes,21,opt,name=udpListenerLookupMode,proto3" json:"udpListenerLookupMode,omitempty"`
+	UdpListenerLookupFallback string                  `protobuf:"bytes,22,opt,name=udpListenerLookupFallback,proto3" json:"udpListenerLookupFallback,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *EBPFTCStatus) Reset() {
@@ -8644,6 +8646,20 @@ func (x *EBPFTCStatus) GetReturns() *EBPFTCReturnStatus {
 		return x.Returns
 	}
 	return nil
+}
+
+func (x *EBPFTCStatus) GetUdpListenerLookupMode() string {
+	if x != nil {
+		return x.UdpListenerLookupMode
+	}
+	return ""
+}
+
+func (x *EBPFTCStatus) GetUdpListenerLookupFallback() string {
+	if x != nil {
+		return x.UdpListenerLookupFallback
+	}
+	return ""
 }
 
 type EBPFTCAssignmentStatus struct {
@@ -8918,6 +8934,7 @@ type EBPFUDPStatus struct {
 	ReleaseProgram        string                         `protobuf:"bytes,12,opt,name=releaseProgram,proto3" json:"releaseProgram,omitempty"`
 	Nat                   *EBPFUDPNATDiagnostics         `protobuf:"bytes,13,opt,name=nat,proto3" json:"nat,omitempty"`
 	ReplySockets          *EBPFUDPReplySocketDiagnostics `protobuf:"bytes,14,opt,name=replySockets,proto3" json:"replySockets,omitempty"`
+	Receive               []*EBPFUDPReceiveDiagnostics   `protobuf:"bytes,15,rep,name=receive,proto3" json:"receive,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -9046,6 +9063,13 @@ func (x *EBPFUDPStatus) GetNat() *EBPFUDPNATDiagnostics {
 func (x *EBPFUDPStatus) GetReplySockets() *EBPFUDPReplySocketDiagnostics {
 	if x != nil {
 		return x.ReplySockets
+	}
+	return nil
+}
+
+func (x *EBPFUDPStatus) GetReceive() []*EBPFUDPReceiveDiagnostics {
+	if x != nil {
+		return x.Receive
 	}
 	return nil
 }
@@ -9610,6 +9634,8 @@ type EBPFCounters struct {
 	TcReturnFragmentExpired       uint64                 `protobuf:"varint,26,opt,name=tcReturnFragmentExpired,proto3" json:"tcReturnFragmentExpired,omitempty"`
 	ProcessOwnerUpdateFailures    uint64                 `protobuf:"varint,27,opt,name=processOwnerUpdateFailures,proto3" json:"processOwnerUpdateFailures,omitempty"`
 	ProcessMetadataUpdateFailures uint64                 `protobuf:"varint,28,opt,name=processMetadataUpdateFailures,proto3" json:"processMetadataUpdateFailures,omitempty"`
+	AssignmentLookupMissing       uint64                 `protobuf:"varint,29,opt,name=assignmentLookupMissing,proto3" json:"assignmentLookupMissing,omitempty"`
+	AssignmentLookupStale         uint64                 `protobuf:"varint,30,opt,name=assignmentLookupStale,proto3" json:"assignmentLookupStale,omitempty"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
@@ -9826,6 +9852,20 @@ func (x *EBPFCounters) GetProcessMetadataUpdateFailures() uint64 {
 	return 0
 }
 
+func (x *EBPFCounters) GetAssignmentLookupMissing() uint64 {
+	if x != nil {
+		return x.AssignmentLookupMissing
+	}
+	return 0
+}
+
+func (x *EBPFCounters) GetAssignmentLookupStale() uint64 {
+	if x != nil {
+		return x.AssignmentLookupStale
+	}
+	return 0
+}
+
 type EBPFUDPNATDiagnostics struct {
 	state                          protoimpl.MessageState `protogen:"open.v1"`
 	ActiveSessions                 int64                  `protobuf:"varint,1,opt,name=activeSessions,proto3" json:"activeSessions,omitempty"`
@@ -9843,6 +9883,11 @@ type EBPFUDPNATDiagnostics struct {
 	UdpRecoveryAdmissionFailures   uint64                 `protobuf:"varint,14,opt,name=udpRecoveryAdmissionFailures,proto3" json:"udpRecoveryAdmissionFailures,omitempty"`
 	SendBusyDrops                  uint64                 `protobuf:"varint,15,opt,name=sendBusyDrops,proto3" json:"sendBusyDrops,omitempty"`
 	SendTooLargeDrops              uint64                 `protobuf:"varint,16,opt,name=sendTooLargeDrops,proto3" json:"sendTooLargeDrops,omitempty"`
+	QueueDepth                     int64                  `protobuf:"varint,17,opt,name=queueDepth,proto3" json:"queueDepth,omitempty"`
+	QueueCapacity                  int64                  `protobuf:"varint,18,opt,name=queueCapacity,proto3" json:"queueCapacity,omitempty"`
+	WriteCalls                     uint64                 `protobuf:"varint,19,opt,name=writeCalls,proto3" json:"writeCalls,omitempty"`
+	WriteBatches                   uint64                 `protobuf:"varint,20,opt,name=writeBatches,proto3" json:"writeBatches,omitempty"`
+	WritePackets                   uint64                 `protobuf:"varint,21,opt,name=writePackets,proto3" json:"writePackets,omitempty"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
 }
@@ -9982,6 +10027,41 @@ func (x *EBPFUDPNATDiagnostics) GetSendTooLargeDrops() uint64 {
 	return 0
 }
 
+func (x *EBPFUDPNATDiagnostics) GetQueueDepth() int64 {
+	if x != nil {
+		return x.QueueDepth
+	}
+	return 0
+}
+
+func (x *EBPFUDPNATDiagnostics) GetQueueCapacity() int64 {
+	if x != nil {
+		return x.QueueCapacity
+	}
+	return 0
+}
+
+func (x *EBPFUDPNATDiagnostics) GetWriteCalls() uint64 {
+	if x != nil {
+		return x.WriteCalls
+	}
+	return 0
+}
+
+func (x *EBPFUDPNATDiagnostics) GetWriteBatches() uint64 {
+	if x != nil {
+		return x.WriteBatches
+	}
+	return 0
+}
+
+func (x *EBPFUDPNATDiagnostics) GetWritePackets() uint64 {
+	if x != nil {
+		return x.WritePackets
+	}
+	return 0
+}
+
 type EBPFPolicyEpochDiagnostics struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	LocalConfirmed  uint64                 `protobuf:"varint,1,opt,name=localConfirmed,proto3" json:"localConfirmed,omitempty"`
@@ -10058,6 +10138,154 @@ func (x *EBPFPolicyEpochDiagnostics) GetConverged() bool {
 	return false
 }
 
+type EBPFUDPReceiveDiagnostics struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Listener         string                 `protobuf:"bytes,1,opt,name=listener,proto3" json:"listener,omitempty"`
+	GroEnabled       bool                   `protobuf:"varint,2,opt,name=groEnabled,proto3" json:"groEnabled,omitempty"`
+	ReadBuffer       int64                  `protobuf:"varint,3,opt,name=readBuffer,proto3" json:"readBuffer,omitempty"`
+	KernelDrops      uint64                 `protobuf:"varint,4,opt,name=kernelDrops,proto3" json:"kernelDrops,omitempty"`
+	ReadBatches      uint64                 `protobuf:"varint,5,opt,name=readBatches,proto3" json:"readBatches,omitempty"`
+	FullBatches      uint64                 `protobuf:"varint,6,opt,name=fullBatches,proto3" json:"fullBatches,omitempty"`
+	ReceivedMessages uint64                 `protobuf:"varint,7,opt,name=receivedMessages,proto3" json:"receivedMessages,omitempty"`
+	Datagrams        uint64                 `protobuf:"varint,8,opt,name=datagrams,proto3" json:"datagrams,omitempty"`
+	GroPackets       uint64                 `protobuf:"varint,9,opt,name=groPackets,proto3" json:"groPackets,omitempty"`
+	GroSegments      uint64                 `protobuf:"varint,10,opt,name=groSegments,proto3" json:"groSegments,omitempty"`
+	Truncated        uint64                 `protobuf:"varint,11,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	BatchSize        int64                  `protobuf:"varint,12,opt,name=batchSize,proto3" json:"batchSize,omitempty"`
+	MaxBatch         uint64                 `protobuf:"varint,13,opt,name=maxBatch,proto3" json:"maxBatch,omitempty"`
+	PartialBatches   uint64                 `protobuf:"varint,14,opt,name=partialBatches,proto3" json:"partialBatches,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *EBPFUDPReceiveDiagnostics) Reset() {
+	*x = EBPFUDPReceiveDiagnostics{}
+	mi := &file_daemon_started_service_proto_msgTypes[128]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EBPFUDPReceiveDiagnostics) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EBPFUDPReceiveDiagnostics) ProtoMessage() {}
+
+func (x *EBPFUDPReceiveDiagnostics) ProtoReflect() protoreflect.Message {
+	mi := &file_daemon_started_service_proto_msgTypes[128]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EBPFUDPReceiveDiagnostics.ProtoReflect.Descriptor instead.
+func (*EBPFUDPReceiveDiagnostics) Descriptor() ([]byte, []int) {
+	return file_daemon_started_service_proto_rawDescGZIP(), []int{128}
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetListener() string {
+	if x != nil {
+		return x.Listener
+	}
+	return ""
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetGroEnabled() bool {
+	if x != nil {
+		return x.GroEnabled
+	}
+	return false
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetReadBuffer() int64 {
+	if x != nil {
+		return x.ReadBuffer
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetKernelDrops() uint64 {
+	if x != nil {
+		return x.KernelDrops
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetReadBatches() uint64 {
+	if x != nil {
+		return x.ReadBatches
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetFullBatches() uint64 {
+	if x != nil {
+		return x.FullBatches
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetReceivedMessages() uint64 {
+	if x != nil {
+		return x.ReceivedMessages
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetDatagrams() uint64 {
+	if x != nil {
+		return x.Datagrams
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetGroPackets() uint64 {
+	if x != nil {
+		return x.GroPackets
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetGroSegments() uint64 {
+	if x != nil {
+		return x.GroSegments
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetTruncated() uint64 {
+	if x != nil {
+		return x.Truncated
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetBatchSize() int64 {
+	if x != nil {
+		return x.BatchSize
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetMaxBatch() uint64 {
+	if x != nil {
+		return x.MaxBatch
+	}
+	return 0
+}
+
+func (x *EBPFUDPReceiveDiagnostics) GetPartialBatches() uint64 {
+	if x != nil {
+		return x.PartialBatches
+	}
+	return 0
+}
+
 type Log_Message struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Level         LogLevel               `protobuf:"varint,1,opt,name=level,proto3,enum=daemon.LogLevel" json:"level,omitempty"`
@@ -10068,7 +10296,7 @@ type Log_Message struct {
 
 func (x *Log_Message) Reset() {
 	*x = Log_Message{}
-	mi := &file_daemon_started_service_proto_msgTypes[128]
+	mi := &file_daemon_started_service_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10080,7 +10308,7 @@ func (x *Log_Message) String() string {
 func (*Log_Message) ProtoMessage() {}
 
 func (x *Log_Message) ProtoReflect() protoreflect.Message {
-	mi := &file_daemon_started_service_proto_msgTypes[128]
+	mi := &file_daemon_started_service_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10785,7 +11013,7 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x0fstorageFailures\x18\f \x01(\x04R\x0fstorageFailures\x12(\n" +
 	"\x0fcookieFallbacks\x18\r \x01(\x04R\x0fcookieFallbacks\x12Q\n" +
 	"\x10fallbackAttempts\x18\x0e \x03(\v2%.daemon.EBPFSelfBypassFallbackAttemptR\x10fallbackAttemptsB\x10\n" +
-	"\x0e_reclaimLastAt\"\xc0\a\n" +
+	"\x0e_reclaimLastAt\"\xb4\b\n" +
 	"\fEBPFTCStatus\x12 \n" +
 	"\vbackendMode\x18\x01 \x01(\tR\vbackendMode\x12.\n" +
 	"\x12listenerLookupMode\x18\x02 \x01(\tR\x12listenerLookupMode\x12&\n" +
@@ -10809,7 +11037,9 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\n" +
 	"assignment\x18\x13 \x01(\v2\x1e.daemon.EBPFTCAssignmentStatusR\n" +
 	"assignment\x124\n" +
-	"\areturns\x18\x14 \x01(\v2\x1a.daemon.EBPFTCReturnStatusR\areturnsB\x14\n" +
+	"\areturns\x18\x14 \x01(\v2\x1a.daemon.EBPFTCReturnStatusR\areturns\x124\n" +
+	"\x15udpListenerLookupMode\x18\x15 \x01(\tR\x15udpListenerLookupMode\x12<\n" +
+	"\x19udpListenerLookupFallback\x18\x16 \x01(\tR\x19udpListenerLookupFallbackB\x14\n" +
 	"\x12_lastHealthCheckAtB\x12\n" +
 	"\x10_lastReconcileAt\"\x93\x04\n" +
 	"\x16EBPFTCAssignmentStatus\x12\x1e\n" +
@@ -10848,7 +11078,7 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\bcapacity\x18\x03 \x01(\x04R\bcapacity\x12 \n" +
 	"\vsampledPeak\x18\x04 \x01(\x04R\vsampledPeak\x12\x18\n" +
 	"\ascanned\x18\x05 \x01(\x04R\ascanned\x12\x18\n" +
-	"\aremoved\x18\x06 \x01(\x04R\aremoved\"\xd5\x04\n" +
+	"\aremoved\x18\x06 \x01(\x04R\aremoved\"\x92\x05\n" +
 	"\rEBPFUDPStatus\x12\"\n" +
 	"\fsessionCount\x18\x01 \x01(\x03R\fsessionCount\x12 \n" +
 	"\vcleanupMode\x18\x02 \x01(\tR\vcleanupMode\x122\n" +
@@ -10864,7 +11094,8 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x15releaseFallbackReason\x18\v \x01(\tR\x15releaseFallbackReason\x12&\n" +
 	"\x0ereleaseProgram\x18\f \x01(\tR\x0ereleaseProgram\x12/\n" +
 	"\x03nat\x18\r \x01(\v2\x1d.daemon.EBPFUDPNATDiagnosticsR\x03nat\x12I\n" +
-	"\freplySockets\x18\x0e \x01(\v2%.daemon.EBPFUDPReplySocketDiagnosticsR\freplySockets\"\xfd\x03\n" +
+	"\freplySockets\x18\x0e \x01(\v2%.daemon.EBPFUDPReplySocketDiagnosticsR\freplySockets\x12;\n" +
+	"\areceive\x18\x0f \x03(\v2!.daemon.EBPFUDPReceiveDiagnosticsR\areceive\"\xfd\x03\n" +
 	"\x12EBPFRecoveryStatus\x12\x1c\n" +
 	"\tlastError\x18\x01 \x01(\tR\tlastError\x12\"\n" +
 	"\fcurrentIssue\x18\x02 \x01(\tR\fcurrentIssue\x12%\n" +
@@ -10922,7 +11153,7 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x05count\x18\x01 \x01(\x03R\x05count\x12\x12\n" +
 	"\x04peak\x18\x02 \x01(\x03R\x04peak\x12\x18\n" +
 	"\aevicted\x18\x03 \x01(\x03R\aevicted\x12*\n" +
-	"\x10capacityRejected\x18\x04 \x01(\x03R\x10capacityRejected\"\xc8\v\n" +
+	"\x10capacityRejected\x18\x04 \x01(\x03R\x10capacityRejected\"\xb8\f\n" +
 	"\fEBPFCounters\x12:\n" +
 	"\x18assignmentLookupFailures\x18\x01 \x01(\x04R\x18assignmentLookupFailures\x126\n" +
 	"\x16tcSocketLookupFailures\x18\x02 \x01(\x04R\x16tcSocketLookupFailures\x12.\n" +
@@ -10949,9 +11180,11 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x17tcReturnFragmentMissing\x18\x19 \x01(\x04R\x17tcReturnFragmentMissing\x128\n" +
 	"\x17tcReturnFragmentExpired\x18\x1a \x01(\x04R\x17tcReturnFragmentExpired\x12>\n" +
 	"\x1aprocessOwnerUpdateFailures\x18\x1b \x01(\x04R\x1aprocessOwnerUpdateFailures\x12D\n" +
-	"\x1dprocessMetadataUpdateFailures\x18\x1c \x01(\x04R\x1dprocessMetadataUpdateFailuresJ\x04\b\t\x10\n" +
+	"\x1dprocessMetadataUpdateFailures\x18\x1c \x01(\x04R\x1dprocessMetadataUpdateFailures\x128\n" +
+	"\x17assignmentLookupMissing\x18\x1d \x01(\x04R\x17assignmentLookupMissing\x124\n" +
+	"\x15assignmentLookupStale\x18\x1e \x01(\x04R\x15assignmentLookupStaleJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
-	"\x10\v\"\xcb\x06\n" +
+	"\x10\v\"\xf9\a\n" +
 	"\x15EBPFUDPNATDiagnostics\x12&\n" +
 	"\x0eactiveSessions\x18\x01 \x01(\x03R\x0eactiveSessions\x12(\n" +
 	"\x0fcreatedSessions\x18\x02 \x01(\x04R\x0fcreatedSessions\x12,\n" +
@@ -10970,13 +11203,44 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x18tcpPeerAdmissionFailures\x18\r \x01(\x04R\x18tcpPeerAdmissionFailures\x12B\n" +
 	"\x1cudpRecoveryAdmissionFailures\x18\x0e \x01(\x04R\x1cudpRecoveryAdmissionFailures\x12$\n" +
 	"\rsendBusyDrops\x18\x0f \x01(\x04R\rsendBusyDrops\x12,\n" +
-	"\x11sendTooLargeDrops\x18\x10 \x01(\x04R\x11sendTooLargeDropsJ\x04\b\b\x10\tR\x18releaseNotificationDrops\"\xda\x01\n" +
+	"\x11sendTooLargeDrops\x18\x10 \x01(\x04R\x11sendTooLargeDrops\x12\x1e\n" +
+	"\n" +
+	"queueDepth\x18\x11 \x01(\x03R\n" +
+	"queueDepth\x12$\n" +
+	"\rqueueCapacity\x18\x12 \x01(\x03R\rqueueCapacity\x12\x1e\n" +
+	"\n" +
+	"writeCalls\x18\x13 \x01(\x04R\n" +
+	"writeCalls\x12\"\n" +
+	"\fwriteBatches\x18\x14 \x01(\x04R\fwriteBatches\x12\"\n" +
+	"\fwritePackets\x18\x15 \x01(\x04R\fwritePacketsJ\x04\b\b\x10\tR\x18releaseNotificationDrops\"\xda\x01\n" +
 	"\x1aEBPFPolicyEpochDiagnostics\x12&\n" +
 	"\x0elocalConfirmed\x18\x01 \x01(\x04R\x0elocalConfirmed\x12$\n" +
 	"\rlocalExpected\x18\x02 \x01(\x04R\rlocalExpected\x12(\n" +
 	"\x0fsharedConfirmed\x18\x03 \x01(\x04R\x0fsharedConfirmed\x12&\n" +
 	"\x0esharedExpected\x18\x04 \x01(\x04R\x0esharedExpected\x12\x1c\n" +
-	"\tconverged\x18\x05 \x01(\bR\tconverged*U\n" +
+	"\tconverged\x18\x05 \x01(\bR\tconverged\"\xe9\x03\n" +
+	"\x19EBPFUDPReceiveDiagnostics\x12\x1a\n" +
+	"\blistener\x18\x01 \x01(\tR\blistener\x12\x1e\n" +
+	"\n" +
+	"groEnabled\x18\x02 \x01(\bR\n" +
+	"groEnabled\x12\x1e\n" +
+	"\n" +
+	"readBuffer\x18\x03 \x01(\x03R\n" +
+	"readBuffer\x12 \n" +
+	"\vkernelDrops\x18\x04 \x01(\x04R\vkernelDrops\x12 \n" +
+	"\vreadBatches\x18\x05 \x01(\x04R\vreadBatches\x12 \n" +
+	"\vfullBatches\x18\x06 \x01(\x04R\vfullBatches\x12*\n" +
+	"\x10receivedMessages\x18\a \x01(\x04R\x10receivedMessages\x12\x1c\n" +
+	"\tdatagrams\x18\b \x01(\x04R\tdatagrams\x12\x1e\n" +
+	"\n" +
+	"groPackets\x18\t \x01(\x04R\n" +
+	"groPackets\x12 \n" +
+	"\vgroSegments\x18\n" +
+	" \x01(\x04R\vgroSegments\x12\x1c\n" +
+	"\ttruncated\x18\v \x01(\x04R\ttruncated\x12\x1c\n" +
+	"\tbatchSize\x18\f \x01(\x03R\tbatchSize\x12\x1a\n" +
+	"\bmaxBatch\x18\r \x01(\x04R\bmaxBatch\x12&\n" +
+	"\x0epartialBatches\x18\x0e \x01(\x04R\x0epartialBatches*U\n" +
 	"\bLogLevel\x12\t\n" +
 	"\x05PANIC\x10\x00\x12\t\n" +
 	"\x05FATAL\x10\x01\x12\t\n" +
@@ -11060,7 +11324,7 @@ func file_daemon_started_service_proto_rawDescGZIP() []byte {
 }
 
 var file_daemon_started_service_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_daemon_started_service_proto_msgTypes = make([]protoimpl.MessageInfo, 131)
+var file_daemon_started_service_proto_msgTypes = make([]protoimpl.MessageInfo, 132)
 var file_daemon_started_service_proto_goTypes = []any{
 	(LogLevel)(0),                             // 0: daemon.LogLevel
 	(ConnectionEventType)(0),                  // 1: daemon.ConnectionEventType
@@ -11195,14 +11459,15 @@ var file_daemon_started_service_proto_goTypes = []any{
 	(*EBPFCounters)(nil),                      // 130: daemon.EBPFCounters
 	(*EBPFUDPNATDiagnostics)(nil),             // 131: daemon.EBPFUDPNATDiagnostics
 	(*EBPFPolicyEpochDiagnostics)(nil),        // 132: daemon.EBPFPolicyEpochDiagnostics
-	(*Log_Message)(nil),                       // 133: daemon.Log.Message
-	nil,                                       // 134: daemon.OpenConnectAuthFormResponse.ValuesEntry
-	nil,                                       // 135: daemon.EBPFBypassRuleSetDiagnostics.BackendStateEntry
-	(*empty.Empty)(nil),                       // 136: google.protobuf.Empty
+	(*EBPFUDPReceiveDiagnostics)(nil),         // 133: daemon.EBPFUDPReceiveDiagnostics
+	(*Log_Message)(nil),                       // 134: daemon.Log.Message
+	nil,                                       // 135: daemon.OpenConnectAuthFormResponse.ValuesEntry
+	nil,                                       // 136: daemon.EBPFBypassRuleSetDiagnostics.BackendStateEntry
+	(*empty.Empty)(nil),                       // 137: google.protobuf.Empty
 }
 var file_daemon_started_service_proto_depIdxs = []int32{
 	4,   // 0: daemon.ServiceStatus.status:type_name -> daemon.ServiceStatus.Type
-	133, // 1: daemon.Log.messages:type_name -> daemon.Log.Message
+	134, // 1: daemon.Log.messages:type_name -> daemon.Log.Message
 	0,   // 2: daemon.DefaultLogLevel.level:type_name -> daemon.LogLevel
 	12,  // 3: daemon.Groups.group:type_name -> daemon.Group
 	13,  // 4: daemon.Group.items:type_name -> daemon.GroupItem
@@ -11255,7 +11520,7 @@ var file_daemon_started_service_proto_depIdxs = []int32{
 	92,  // 51: daemon.OpenConnectAuthChallenge.browser:type_name -> daemon.OpenConnectBrowserRequest
 	90,  // 52: daemon.OpenConnectAuthForm.fields:type_name -> daemon.OpenConnectAuthFormField
 	91,  // 53: daemon.OpenConnectAuthFormField.options:type_name -> daemon.OpenConnectAuthFormChoice
-	134, // 54: daemon.OpenConnectAuthFormResponse.values:type_name -> daemon.OpenConnectAuthFormResponse.ValuesEntry
+	135, // 54: daemon.OpenConnectAuthFormResponse.values:type_name -> daemon.OpenConnectAuthFormResponse.ValuesEntry
 	93,  // 55: daemon.OpenConnectBrowserResult.cookies:type_name -> daemon.OpenConnectBrowserCookie
 	94,  // 56: daemon.OpenConnectBrowserResult.headers:type_name -> daemon.OpenConnectBrowserHeader
 	95,  // 57: daemon.OpenConnectAuthResponseSubmission.form:type_name -> daemon.OpenConnectAuthFormResponse
@@ -11288,103 +11553,104 @@ var file_daemon_started_service_proto_depIdxs = []int32{
 	121, // 84: daemon.EBPFTCStatus.returns:type_name -> daemon.EBPFTCReturnStatus
 	131, // 85: daemon.EBPFUDPStatus.nat:type_name -> daemon.EBPFUDPNATDiagnostics
 	129, // 86: daemon.EBPFUDPStatus.replySockets:type_name -> daemon.EBPFUDPReplySocketDiagnostics
-	132, // 87: daemon.EBPFPolicyStatus.epoch:type_name -> daemon.EBPFPolicyEpochDiagnostics
-	135, // 88: daemon.EBPFBypassRuleSetDiagnostics.backendState:type_name -> daemon.EBPFBypassRuleSetDiagnostics.BackendStateEntry
-	0,   // 89: daemon.Log.Message.level:type_name -> daemon.LogLevel
-	127, // 90: daemon.EBPFBypassRuleSetDiagnostics.BackendStateEntry.value:type_name -> daemon.EBPFBypassRuleSetBackendState
-	136, // 91: daemon.StartedService.GetVersion:input_type -> google.protobuf.Empty
-	136, // 92: daemon.StartedService.SubscribeServiceStatus:input_type -> google.protobuf.Empty
-	136, // 93: daemon.StartedService.SubscribeLog:input_type -> google.protobuf.Empty
-	136, // 94: daemon.StartedService.GetDefaultLogLevel:input_type -> google.protobuf.Empty
-	136, // 95: daemon.StartedService.ClearLogs:input_type -> google.protobuf.Empty
-	7,   // 96: daemon.StartedService.SubscribeStatus:input_type -> daemon.SubscribeStatusRequest
-	136, // 97: daemon.StartedService.SubscribeGroups:input_type -> google.protobuf.Empty
-	136, // 98: daemon.StartedService.GetClashModeStatus:input_type -> google.protobuf.Empty
-	136, // 99: daemon.StartedService.SubscribeClashMode:input_type -> google.protobuf.Empty
-	17,  // 100: daemon.StartedService.SetClashMode:input_type -> daemon.ClashMode
-	14,  // 101: daemon.StartedService.URLTest:input_type -> daemon.URLTestRequest
-	15,  // 102: daemon.StartedService.SelectOutbound:input_type -> daemon.SelectOutboundRequest
-	16,  // 103: daemon.StartedService.SetGroupExpand:input_type -> daemon.SetGroupExpandRequest
-	19,  // 104: daemon.StartedService.SubscribeConnections:input_type -> daemon.SubscribeConnectionsRequest
-	24,  // 105: daemon.StartedService.CloseConnection:input_type -> daemon.CloseConnectionRequest
-	136, // 106: daemon.StartedService.CloseAllConnections:input_type -> google.protobuf.Empty
-	136, // 107: daemon.StartedService.GetDeprecatedWarnings:input_type -> google.protobuf.Empty
-	136, // 108: daemon.StartedService.GetStartedAt:input_type -> google.protobuf.Empty
-	108, // 109: daemon.StartedService.GetEBPFDiagnostics:input_type -> daemon.EBPFDiagnosticsRequest
-	136, // 110: daemon.StartedService.SubscribeOutbounds:input_type -> google.protobuf.Empty
-	29,  // 111: daemon.StartedService.StartNetworkQualityTest:input_type -> daemon.NetworkQualityTestRequest
-	31,  // 112: daemon.StartedService.StartSTUNTest:input_type -> daemon.STUNTestRequest
-	136, // 113: daemon.StartedService.SubscribeTailscaleStatus:input_type -> google.protobuf.Empty
-	37,  // 114: daemon.StartedService.StartTailscalePing:input_type -> daemon.TailscalePingRequest
-	39,  // 115: daemon.StartedService.SetTailscaleExitNode:input_type -> daemon.SetTailscaleExitNodeRequest
-	40,  // 116: daemon.StartedService.TailscaleLogout:input_type -> daemon.TailscaleLogoutRequest
-	41,  // 117: daemon.StartedService.TailscaleReauthenticate:input_type -> daemon.TailscaleReauthenticateRequest
-	42,  // 118: daemon.StartedService.GetTailscaleCertificate:input_type -> daemon.TailscaleCertificateRequest
-	44,  // 119: daemon.StartedService.StartTailscaleSSHSession:input_type -> daemon.TailscaleSSHClientMessage
-	54,  // 120: daemon.StartedService.SubscribeTaildropInbox:input_type -> daemon.SubscribeTaildropInboxRequest
-	55,  // 121: daemon.StartedService.MarkTaildropInboxRead:input_type -> daemon.MarkTaildropInboxReadRequest
-	59,  // 122: daemon.StartedService.SendTaildropFiles:input_type -> daemon.TaildropSendClientMessage
-	66,  // 123: daemon.StartedService.DownloadTaildropFile:input_type -> daemon.DownloadTaildropFileRequest
-	68,  // 124: daemon.StartedService.DeleteTaildropFile:input_type -> daemon.DeleteTaildropFileRequest
-	69,  // 125: daemon.StartedService.CancelTaildropReceiving:input_type -> daemon.CancelTaildropReceivingRequest
-	70,  // 126: daemon.StartedService.ProvideUSBDevices:input_type -> daemon.USBProviderMessage
-	136, // 127: daemon.StartedService.SubscribeUSBIPServerStatus:input_type -> google.protobuf.Empty
-	136, // 128: daemon.StartedService.SubscribeOpenConnectStatus:input_type -> google.protobuf.Empty
-	97,  // 129: daemon.StartedService.SubmitOpenConnectAuthResponse:input_type -> daemon.OpenConnectAuthResponseSubmission
-	98,  // 130: daemon.StartedService.CancelOpenConnectAuthChallenge:input_type -> daemon.OpenConnectAuthChallengeCancel
-	136, // 131: daemon.StartedService.SubscribeOpenVPNStatus:input_type -> google.protobuf.Empty
-	103, // 132: daemon.StartedService.SubmitOpenVPNChallengeResponse:input_type -> daemon.OpenVPNChallengeSubmission
-	104, // 133: daemon.StartedService.CancelOpenVPNChallenge:input_type -> daemon.OpenVPNChallengeCancel
-	136, // 134: daemon.StartedService.SubscribeNotifications:input_type -> google.protobuf.Empty
-	5,   // 135: daemon.StartedService.GetVersion:output_type -> daemon.Version
-	6,   // 136: daemon.StartedService.SubscribeServiceStatus:output_type -> daemon.ServiceStatus
-	8,   // 137: daemon.StartedService.SubscribeLog:output_type -> daemon.Log
-	9,   // 138: daemon.StartedService.GetDefaultLogLevel:output_type -> daemon.DefaultLogLevel
-	136, // 139: daemon.StartedService.ClearLogs:output_type -> google.protobuf.Empty
-	10,  // 140: daemon.StartedService.SubscribeStatus:output_type -> daemon.Status
-	11,  // 141: daemon.StartedService.SubscribeGroups:output_type -> daemon.Groups
-	18,  // 142: daemon.StartedService.GetClashModeStatus:output_type -> daemon.ClashModeStatus
-	17,  // 143: daemon.StartedService.SubscribeClashMode:output_type -> daemon.ClashMode
-	136, // 144: daemon.StartedService.SetClashMode:output_type -> google.protobuf.Empty
-	136, // 145: daemon.StartedService.URLTest:output_type -> google.protobuf.Empty
-	136, // 146: daemon.StartedService.SelectOutbound:output_type -> google.protobuf.Empty
-	136, // 147: daemon.StartedService.SetGroupExpand:output_type -> google.protobuf.Empty
-	21,  // 148: daemon.StartedService.SubscribeConnections:output_type -> daemon.ConnectionEvents
-	136, // 149: daemon.StartedService.CloseConnection:output_type -> google.protobuf.Empty
-	136, // 150: daemon.StartedService.CloseAllConnections:output_type -> google.protobuf.Empty
-	25,  // 151: daemon.StartedService.GetDeprecatedWarnings:output_type -> daemon.DeprecatedWarnings
-	27,  // 152: daemon.StartedService.GetStartedAt:output_type -> daemon.StartedAt
-	109, // 153: daemon.StartedService.GetEBPFDiagnostics:output_type -> daemon.EBPFDiagnosticsResponse
-	28,  // 154: daemon.StartedService.SubscribeOutbounds:output_type -> daemon.OutboundList
-	30,  // 155: daemon.StartedService.StartNetworkQualityTest:output_type -> daemon.NetworkQualityTestProgress
-	32,  // 156: daemon.StartedService.StartSTUNTest:output_type -> daemon.STUNTestProgress
-	33,  // 157: daemon.StartedService.SubscribeTailscaleStatus:output_type -> daemon.TailscaleStatusUpdate
-	38,  // 158: daemon.StartedService.StartTailscalePing:output_type -> daemon.TailscalePingResponse
-	136, // 159: daemon.StartedService.SetTailscaleExitNode:output_type -> google.protobuf.Empty
-	136, // 160: daemon.StartedService.TailscaleLogout:output_type -> google.protobuf.Empty
-	136, // 161: daemon.StartedService.TailscaleReauthenticate:output_type -> google.protobuf.Empty
-	43,  // 162: daemon.StartedService.GetTailscaleCertificate:output_type -> daemon.TailscaleCertificate
-	48,  // 163: daemon.StartedService.StartTailscaleSSHSession:output_type -> daemon.TailscaleSSHServerMessage
-	56,  // 164: daemon.StartedService.SubscribeTaildropInbox:output_type -> daemon.TaildropInbox
-	136, // 165: daemon.StartedService.MarkTaildropInboxRead:output_type -> google.protobuf.Empty
-	64,  // 166: daemon.StartedService.SendTaildropFiles:output_type -> daemon.TaildropSendServerMessage
-	67,  // 167: daemon.StartedService.DownloadTaildropFile:output_type -> daemon.DownloadTaildropFileChunk
-	136, // 168: daemon.StartedService.DeleteTaildropFile:output_type -> google.protobuf.Empty
-	136, // 169: daemon.StartedService.CancelTaildropReceiving:output_type -> google.protobuf.Empty
-	71,  // 170: daemon.StartedService.ProvideUSBDevices:output_type -> daemon.USBServerMessage
-	82,  // 171: daemon.StartedService.SubscribeUSBIPServerStatus:output_type -> daemon.USBIPServerStatusUpdate
-	85,  // 172: daemon.StartedService.SubscribeOpenConnectStatus:output_type -> daemon.OpenConnectStatusUpdate
-	136, // 173: daemon.StartedService.SubmitOpenConnectAuthResponse:output_type -> google.protobuf.Empty
-	136, // 174: daemon.StartedService.CancelOpenConnectAuthChallenge:output_type -> google.protobuf.Empty
-	99,  // 175: daemon.StartedService.SubscribeOpenVPNStatus:output_type -> daemon.OpenVPNStatusUpdate
-	136, // 176: daemon.StartedService.SubmitOpenVPNChallengeResponse:output_type -> google.protobuf.Empty
-	136, // 177: daemon.StartedService.CancelOpenVPNChallenge:output_type -> google.protobuf.Empty
-	105, // 178: daemon.StartedService.SubscribeNotifications:output_type -> daemon.NotificationEvent
-	135, // [135:179] is the sub-list for method output_type
-	91,  // [91:135] is the sub-list for method input_type
-	91,  // [91:91] is the sub-list for extension type_name
-	91,  // [91:91] is the sub-list for extension extendee
-	0,   // [0:91] is the sub-list for field type_name
+	133, // 87: daemon.EBPFUDPStatus.receive:type_name -> daemon.EBPFUDPReceiveDiagnostics
+	132, // 88: daemon.EBPFPolicyStatus.epoch:type_name -> daemon.EBPFPolicyEpochDiagnostics
+	136, // 89: daemon.EBPFBypassRuleSetDiagnostics.backendState:type_name -> daemon.EBPFBypassRuleSetDiagnostics.BackendStateEntry
+	0,   // 90: daemon.Log.Message.level:type_name -> daemon.LogLevel
+	127, // 91: daemon.EBPFBypassRuleSetDiagnostics.BackendStateEntry.value:type_name -> daemon.EBPFBypassRuleSetBackendState
+	137, // 92: daemon.StartedService.GetVersion:input_type -> google.protobuf.Empty
+	137, // 93: daemon.StartedService.SubscribeServiceStatus:input_type -> google.protobuf.Empty
+	137, // 94: daemon.StartedService.SubscribeLog:input_type -> google.protobuf.Empty
+	137, // 95: daemon.StartedService.GetDefaultLogLevel:input_type -> google.protobuf.Empty
+	137, // 96: daemon.StartedService.ClearLogs:input_type -> google.protobuf.Empty
+	7,   // 97: daemon.StartedService.SubscribeStatus:input_type -> daemon.SubscribeStatusRequest
+	137, // 98: daemon.StartedService.SubscribeGroups:input_type -> google.protobuf.Empty
+	137, // 99: daemon.StartedService.GetClashModeStatus:input_type -> google.protobuf.Empty
+	137, // 100: daemon.StartedService.SubscribeClashMode:input_type -> google.protobuf.Empty
+	17,  // 101: daemon.StartedService.SetClashMode:input_type -> daemon.ClashMode
+	14,  // 102: daemon.StartedService.URLTest:input_type -> daemon.URLTestRequest
+	15,  // 103: daemon.StartedService.SelectOutbound:input_type -> daemon.SelectOutboundRequest
+	16,  // 104: daemon.StartedService.SetGroupExpand:input_type -> daemon.SetGroupExpandRequest
+	19,  // 105: daemon.StartedService.SubscribeConnections:input_type -> daemon.SubscribeConnectionsRequest
+	24,  // 106: daemon.StartedService.CloseConnection:input_type -> daemon.CloseConnectionRequest
+	137, // 107: daemon.StartedService.CloseAllConnections:input_type -> google.protobuf.Empty
+	137, // 108: daemon.StartedService.GetDeprecatedWarnings:input_type -> google.protobuf.Empty
+	137, // 109: daemon.StartedService.GetStartedAt:input_type -> google.protobuf.Empty
+	108, // 110: daemon.StartedService.GetEBPFDiagnostics:input_type -> daemon.EBPFDiagnosticsRequest
+	137, // 111: daemon.StartedService.SubscribeOutbounds:input_type -> google.protobuf.Empty
+	29,  // 112: daemon.StartedService.StartNetworkQualityTest:input_type -> daemon.NetworkQualityTestRequest
+	31,  // 113: daemon.StartedService.StartSTUNTest:input_type -> daemon.STUNTestRequest
+	137, // 114: daemon.StartedService.SubscribeTailscaleStatus:input_type -> google.protobuf.Empty
+	37,  // 115: daemon.StartedService.StartTailscalePing:input_type -> daemon.TailscalePingRequest
+	39,  // 116: daemon.StartedService.SetTailscaleExitNode:input_type -> daemon.SetTailscaleExitNodeRequest
+	40,  // 117: daemon.StartedService.TailscaleLogout:input_type -> daemon.TailscaleLogoutRequest
+	41,  // 118: daemon.StartedService.TailscaleReauthenticate:input_type -> daemon.TailscaleReauthenticateRequest
+	42,  // 119: daemon.StartedService.GetTailscaleCertificate:input_type -> daemon.TailscaleCertificateRequest
+	44,  // 120: daemon.StartedService.StartTailscaleSSHSession:input_type -> daemon.TailscaleSSHClientMessage
+	54,  // 121: daemon.StartedService.SubscribeTaildropInbox:input_type -> daemon.SubscribeTaildropInboxRequest
+	55,  // 122: daemon.StartedService.MarkTaildropInboxRead:input_type -> daemon.MarkTaildropInboxReadRequest
+	59,  // 123: daemon.StartedService.SendTaildropFiles:input_type -> daemon.TaildropSendClientMessage
+	66,  // 124: daemon.StartedService.DownloadTaildropFile:input_type -> daemon.DownloadTaildropFileRequest
+	68,  // 125: daemon.StartedService.DeleteTaildropFile:input_type -> daemon.DeleteTaildropFileRequest
+	69,  // 126: daemon.StartedService.CancelTaildropReceiving:input_type -> daemon.CancelTaildropReceivingRequest
+	70,  // 127: daemon.StartedService.ProvideUSBDevices:input_type -> daemon.USBProviderMessage
+	137, // 128: daemon.StartedService.SubscribeUSBIPServerStatus:input_type -> google.protobuf.Empty
+	137, // 129: daemon.StartedService.SubscribeOpenConnectStatus:input_type -> google.protobuf.Empty
+	97,  // 130: daemon.StartedService.SubmitOpenConnectAuthResponse:input_type -> daemon.OpenConnectAuthResponseSubmission
+	98,  // 131: daemon.StartedService.CancelOpenConnectAuthChallenge:input_type -> daemon.OpenConnectAuthChallengeCancel
+	137, // 132: daemon.StartedService.SubscribeOpenVPNStatus:input_type -> google.protobuf.Empty
+	103, // 133: daemon.StartedService.SubmitOpenVPNChallengeResponse:input_type -> daemon.OpenVPNChallengeSubmission
+	104, // 134: daemon.StartedService.CancelOpenVPNChallenge:input_type -> daemon.OpenVPNChallengeCancel
+	137, // 135: daemon.StartedService.SubscribeNotifications:input_type -> google.protobuf.Empty
+	5,   // 136: daemon.StartedService.GetVersion:output_type -> daemon.Version
+	6,   // 137: daemon.StartedService.SubscribeServiceStatus:output_type -> daemon.ServiceStatus
+	8,   // 138: daemon.StartedService.SubscribeLog:output_type -> daemon.Log
+	9,   // 139: daemon.StartedService.GetDefaultLogLevel:output_type -> daemon.DefaultLogLevel
+	137, // 140: daemon.StartedService.ClearLogs:output_type -> google.protobuf.Empty
+	10,  // 141: daemon.StartedService.SubscribeStatus:output_type -> daemon.Status
+	11,  // 142: daemon.StartedService.SubscribeGroups:output_type -> daemon.Groups
+	18,  // 143: daemon.StartedService.GetClashModeStatus:output_type -> daemon.ClashModeStatus
+	17,  // 144: daemon.StartedService.SubscribeClashMode:output_type -> daemon.ClashMode
+	137, // 145: daemon.StartedService.SetClashMode:output_type -> google.protobuf.Empty
+	137, // 146: daemon.StartedService.URLTest:output_type -> google.protobuf.Empty
+	137, // 147: daemon.StartedService.SelectOutbound:output_type -> google.protobuf.Empty
+	137, // 148: daemon.StartedService.SetGroupExpand:output_type -> google.protobuf.Empty
+	21,  // 149: daemon.StartedService.SubscribeConnections:output_type -> daemon.ConnectionEvents
+	137, // 150: daemon.StartedService.CloseConnection:output_type -> google.protobuf.Empty
+	137, // 151: daemon.StartedService.CloseAllConnections:output_type -> google.protobuf.Empty
+	25,  // 152: daemon.StartedService.GetDeprecatedWarnings:output_type -> daemon.DeprecatedWarnings
+	27,  // 153: daemon.StartedService.GetStartedAt:output_type -> daemon.StartedAt
+	109, // 154: daemon.StartedService.GetEBPFDiagnostics:output_type -> daemon.EBPFDiagnosticsResponse
+	28,  // 155: daemon.StartedService.SubscribeOutbounds:output_type -> daemon.OutboundList
+	30,  // 156: daemon.StartedService.StartNetworkQualityTest:output_type -> daemon.NetworkQualityTestProgress
+	32,  // 157: daemon.StartedService.StartSTUNTest:output_type -> daemon.STUNTestProgress
+	33,  // 158: daemon.StartedService.SubscribeTailscaleStatus:output_type -> daemon.TailscaleStatusUpdate
+	38,  // 159: daemon.StartedService.StartTailscalePing:output_type -> daemon.TailscalePingResponse
+	137, // 160: daemon.StartedService.SetTailscaleExitNode:output_type -> google.protobuf.Empty
+	137, // 161: daemon.StartedService.TailscaleLogout:output_type -> google.protobuf.Empty
+	137, // 162: daemon.StartedService.TailscaleReauthenticate:output_type -> google.protobuf.Empty
+	43,  // 163: daemon.StartedService.GetTailscaleCertificate:output_type -> daemon.TailscaleCertificate
+	48,  // 164: daemon.StartedService.StartTailscaleSSHSession:output_type -> daemon.TailscaleSSHServerMessage
+	56,  // 165: daemon.StartedService.SubscribeTaildropInbox:output_type -> daemon.TaildropInbox
+	137, // 166: daemon.StartedService.MarkTaildropInboxRead:output_type -> google.protobuf.Empty
+	64,  // 167: daemon.StartedService.SendTaildropFiles:output_type -> daemon.TaildropSendServerMessage
+	67,  // 168: daemon.StartedService.DownloadTaildropFile:output_type -> daemon.DownloadTaildropFileChunk
+	137, // 169: daemon.StartedService.DeleteTaildropFile:output_type -> google.protobuf.Empty
+	137, // 170: daemon.StartedService.CancelTaildropReceiving:output_type -> google.protobuf.Empty
+	71,  // 171: daemon.StartedService.ProvideUSBDevices:output_type -> daemon.USBServerMessage
+	82,  // 172: daemon.StartedService.SubscribeUSBIPServerStatus:output_type -> daemon.USBIPServerStatusUpdate
+	85,  // 173: daemon.StartedService.SubscribeOpenConnectStatus:output_type -> daemon.OpenConnectStatusUpdate
+	137, // 174: daemon.StartedService.SubmitOpenConnectAuthResponse:output_type -> google.protobuf.Empty
+	137, // 175: daemon.StartedService.CancelOpenConnectAuthChallenge:output_type -> google.protobuf.Empty
+	99,  // 176: daemon.StartedService.SubscribeOpenVPNStatus:output_type -> daemon.OpenVPNStatusUpdate
+	137, // 177: daemon.StartedService.SubmitOpenVPNChallengeResponse:output_type -> google.protobuf.Empty
+	137, // 178: daemon.StartedService.CancelOpenVPNChallenge:output_type -> google.protobuf.Empty
+	105, // 179: daemon.StartedService.SubscribeNotifications:output_type -> daemon.NotificationEvent
+	136, // [136:180] is the sub-list for method output_type
+	92,  // [92:136] is the sub-list for method input_type
+	92,  // [92:92] is the sub-list for extension type_name
+	92,  // [92:92] is the sub-list for extension extendee
+	0,   // [0:92] is the sub-list for field type_name
 }
 
 func init() { file_daemon_started_service_proto_init() }
@@ -11446,7 +11712,7 @@ func file_daemon_started_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_daemon_started_service_proto_rawDesc), len(file_daemon_started_service_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   131,
+			NumMessages:   132,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

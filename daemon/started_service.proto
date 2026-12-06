@@ -945,6 +945,8 @@ message EBPFTCStatus {
   uint64 networkGeneration = 18;
   EBPFTCAssignmentStatus assignment = 19;
   EBPFTCReturnStatus returns = 20;
+  string udpListenerLookupMode = 21;
+  string udpListenerLookupFallback = 22;
 }
 
 message EBPFTCAssignmentStatus {
@@ -991,6 +993,7 @@ message EBPFUDPStatus {
   string releaseProgram = 12;
   EBPFUDPNATDiagnostics nat = 13;
   EBPFUDPReplySocketDiagnostics replySockets = 14;
+  repeated EBPFUDPReceiveDiagnostics receive = 15;
 }
 
 message EBPFRecoveryStatus {
@@ -1077,6 +1080,8 @@ message EBPFCounters {
   uint64 tcReturnFragmentExpired = 26;
   uint64 processOwnerUpdateFailures = 27;
   uint64 processMetadataUpdateFailures = 28;
+  uint64 assignmentLookupMissing = 29;
+  uint64 assignmentLookupStale = 30;
 }
 
 message EBPFUDPNATDiagnostics {
@@ -1097,6 +1102,11 @@ message EBPFUDPNATDiagnostics {
   uint64 udpRecoveryAdmissionFailures = 14;
   uint64 sendBusyDrops = 15;
   uint64 sendTooLargeDrops = 16;
+  int64 queueDepth = 17;
+  int64 queueCapacity = 18;
+  uint64 writeCalls = 19;
+  uint64 writeBatches = 20;
+  uint64 writePackets = 21;
 }
 
 message EBPFPolicyEpochDiagnostics {
@@ -1105,4 +1115,21 @@ message EBPFPolicyEpochDiagnostics {
   uint64 sharedConfirmed = 3;
   uint64 sharedExpected = 4;
   bool converged = 5;
+}
+
+message EBPFUDPReceiveDiagnostics {
+  string listener = 1;
+  bool groEnabled = 2;
+  int64 readBuffer = 3;
+  uint64 kernelDrops = 4;
+  uint64 readBatches = 5;
+  uint64 fullBatches = 6;
+  uint64 receivedMessages = 7;
+  uint64 datagrams = 8;
+  uint64 groPackets = 9;
+  uint64 groSegments = 10;
+  uint64 truncated = 11;
+  int64 batchSize = 12;
+  uint64 maxBatch = 13;
+  uint64 partialBatches = 14;
 }

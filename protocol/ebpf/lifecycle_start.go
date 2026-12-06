@@ -214,6 +214,19 @@ func (i *Inbound) startInbound() error {
 	}
 	if backend != nil {
 		tcFields["tcp_listener_lookup"] = backend.TCPListenerLookupMode()
+		udpLookup := backend.UDPListenerLookupMode()
+		udpFallback := ""
+		if dataPlane != nil {
+			tcDiagnostics := dataPlane.TCDiagnostics()
+			if tcDiagnostics.UDPListenerLookupMode != "" {
+				udpLookup = tcDiagnostics.UDPListenerLookupMode
+			}
+			udpFallback = tcDiagnostics.UDPListenerLookupFallback
+		}
+		tcFields["udp_listener_lookup"] = udpLookup
+		if udpFallback != "" {
+			tcFields["udp_listener_lookup_fallback"] = udpFallback
+		}
 	}
 	if tcNetworkInfo.Namespace != "" {
 		tcFields["tc_namespace"] = "owned"
@@ -314,7 +327,7 @@ func (i *Inbound) startTCDataPlane(
 	if backend == nil {
 		return nil, nil, nil
 	}
-	if err = i.tcListeners.registerTCTCPListeners(backend); err != nil {
+	if err = i.tcListeners.registerTCListeners(backend); err != nil {
 		i.setTCDataPlane(newUnstartedTCRuntime(backend))
 		return nil, nil, E.Errors(err, i.closeTCDataPlane())
 	}

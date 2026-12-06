@@ -121,6 +121,8 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		diagnostics.Attachments = appendAttachmentDiagnostics(diagnostics.Attachments, tcDataPlane.AttachmentDiagnostics())
 		tc := tcDataPlane.TCDiagnostics()
 		diagnostics.TC.ListenerLookupMode = tc.ListenerLookupMode
+		diagnostics.TC.UDPListenerLookupMode = tc.UDPListenerLookupMode
+		diagnostics.TC.UDPListenerLookupFallback = tc.UDPListenerLookupFallback
 		diagnostics.TC.AttachmentMode = tc.AttachmentMode
 		diagnostics.TC.DeliveryInterface = tc.NetworkInfo.DeliveryInterface
 		diagnostics.TC.NetworkNamespace = tc.NetworkInfo.Namespace
@@ -316,9 +318,12 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 	i.bypassRuleSetAccess.Unlock()
 
 	diagnostics.UDP.SessionCount = i.udpClientTable.count()
+	diagnostics.UDP.Receive = append(diagnostics.UDP.Receive, i.listeners.udpReadDiagnostics("cgroup")...)
+	diagnostics.UDP.Receive = append(diagnostics.UDP.Receive, i.tcListeners.udpReadDiagnostics("socket_assign")...)
 	addUDPNATDiagnostics(&diagnostics.UDP.NAT, i.udpNat.diagnostics())
 	if shared := runtime.sharedRewrite; shared != nil {
 		diagnostics.UDP.SessionCount += shared.sharedUDPClientTable.count()
+		diagnostics.UDP.Receive = append(diagnostics.UDP.Receive, shared.listeners.udpReadDiagnostics("packet_rewrite")...)
 		addUDPNATDiagnostics(&diagnostics.UDP.NAT, shared.udpNat.diagnostics())
 	}
 	if backend := runtime.cgroupBackend; backend != nil {

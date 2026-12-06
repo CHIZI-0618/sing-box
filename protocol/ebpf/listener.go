@@ -227,7 +227,41 @@ func (s *internalListenerSet) selectedPort() uint16 {
 	return s.port
 }
 
-func (s *internalListenerSet) registerTCTCPListeners(backend *commonEBPF.TCBackend) error {
+func (s *internalListenerSet) udpReadDiagnostics(prefix string) []adapter.EBPFUDPReceiveDiagnostics {
+	s.access.RLock()
+	defer s.access.RUnlock()
+	result := make([]adapter.EBPFUDPReceiveDiagnostics, 0, 2)
+	appendListener := func(family string, current *listener.Listener) {
+		if current == nil {
+			return
+		}
+		diagnostics, loaded := current.UDPReadDiagnostics()
+		if !loaded {
+			return
+		}
+		result = append(result, adapter.EBPFUDPReceiveDiagnostics{
+			Listener:         prefix + "/" + family,
+			GROEnabled:       diagnostics.GROEnabled,
+			BatchSize:        diagnostics.BatchSize,
+			ReadBuffer:       diagnostics.ReadBuffer,
+			KernelDrops:      diagnostics.KernelDrops,
+			ReadBatches:      diagnostics.ReadBatches,
+			FullBatches:      diagnostics.FullBatches,
+			MaxBatch:         diagnostics.MaxBatch,
+			PartialBatches:   diagnostics.PartialBatches,
+			ReceivedMessages: diagnostics.ReceivedMessages,
+			Datagrams:        diagnostics.Datagrams,
+			GROPackets:       diagnostics.GROPackets,
+			GROSegments:      diagnostics.GROSegments,
+			Truncated:        diagnostics.Truncated,
+		})
+	}
+	appendListener("udp4", s.udp4)
+	appendListener("udp6", s.udp6)
+	return result
+}
+
+func (s *internalListenerSet) registerTCListeners(backend *commonEBPF.TCBackend) error {
 	s.access.RLock()
 	defer s.access.RUnlock()
 	for _, registration := range []struct {
@@ -258,7 +292,38 @@ func (s *internalListenerSet) registerTCTCPListeners(backend *commonEBPF.TCBacke
 			return registerErr
 		}
 	}
+	for _, registration := range []struct {
+		ipv6     bool
+		listener *net.UDPConn
+	}{
+		{false, udpConn(s.udp4)},
+		{true, udpConn(s.udp6)},
+	} {
+		if registration.listener == nil {
+			continue
+		}
+		raw, err := registration.listener.SyscallConn()
+		if err != nil {
+			return err
+		}
+		var registerErr error
+		if err = raw.Control(func(fd uintptr) {
+			registerErr = backend.RegisterUDPListener(registration.ipv6, int(fd))
+		}); err != nil {
+			return err
+		}
+		if registerErr != nil {
+			return registerErr
+		}
+	}
 	return nil
+}
+
+func udpConn(current *listener.Listener) *net.UDPConn {
+	if current == nil {
+		return nil
+	}
+	return current.UDPConn()
 }
 
 func listenerTCP(current *listener.Listener) net.Listener {
