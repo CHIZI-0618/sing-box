@@ -28,7 +28,7 @@ equivalent capabilities, normally `CAP_BPF` and `CAP_NET_ADMIN` (older kernels
 may also require `CAP_SYS_ADMIN`). The selected configuration must expose the
 required BPF syscall, maps, helpers and TC classifiers. Both local socket assignment and shared
 `socket_assign` isolate TCP/UDP in a private namespace: they require
-`CONFIG_NET_NS`, `CONFIG_VETH`, `CAP_SYS_ADMIN` for creation/reentry (including
+`CONFIG_NET_NS`, `CAP_SYS_ADMIN` for creation/reentry (including
 on newer kernels), and `CAP_NET_ADMIN` for links/routes/transparent sockets.
 These mechanisms predate `bpf_sk_assign` and do not raise the existing upstream
 socket-assignment feature floor, but minimal firmware can omit them. Netkit,
@@ -59,10 +59,10 @@ netd pass-through replacement path. Optional socket-release and process-tracking
 hooks can be denied and will fall back to bounded LRU cleanup or userspace
 process lookup without disabling the main data plane.
 
-Local socket assignment and shared socket assignment need vendor netns/veth/TC and routing
+Local socket assignment and shared socket assignment need vendor netns, a netkit or veth delivery link, TC and routing
 support, plus SELinux permission for `unshare`/`setns`. Startup verifies actual
 creation/reentry and transparent listeners; failures do not silently select
-host listeners. Local cgroup does not need netns, veth or TC. `packet_rewrite` needs Ethernet framing, while
+host listeners. Local cgroup does not need netns, a delivery link or TC. `packet_rewrite` needs Ethernet framing, while
 `socket_assign` supports the documented raw-IP, PPP, and tunnel links. Validate
 the actual device with `sing-box tools ebpf status` and a real start, recording
 the kernel release/configuration, build fingerprint, SELinux audit denials,
@@ -73,8 +73,8 @@ selected attachment/cleanup paths, and interface framing.
 | Data plane | Hook and delivery | Link requirement | Main extra requirements |
 | --- | --- | --- | --- |
 | local `cgroup` | cgroup v2 socket-address hooks rewrite destinations to token addresses | No network-interface attachment | `CONFIG_CGROUP_BPF`, connect hooks, and UDP sendmsg/recvmsg hooks for enabled families |
-| local `socket_assign` | default-interface egress → private-netns veth ingress → TCP/UDP socket assignment | Ethernet or supported L3 framing | netns, veth, TC classifiers, private routing, socket lookup/assignment and redirect helpers |
-| shared `socket_assign` | downstream ingress → same private netns → TCP/UDP transparent listeners | Ethernet, raw-IP, PPP/SLIP, or supported tunnels | netns, veth, TC classifiers, private routing and socket lookup/assignment helpers |
+| local `socket_assign` | default-interface egress → private-netns netkit/veth ingress → TCP/UDP socket assignment | Ethernet or supported L3 framing | netns, optional netkit (Linux 6.7+) or veth, TC classifiers, private routing, socket lookup/assignment and redirect helpers |
+| shared `socket_assign` | downstream ingress → same private netns → TCP/UDP transparent listeners | Ethernet, raw-IP, PPP/SLIP, or supported tunnels | netns, optional netkit or veth, TC classifiers, private routing and socket lookup/assignment helpers |
 | shared `packet_rewrite` | downstream ingress rewrites requests; egress restores replies | Ethernet only | TC classifiers, checksum/packet rewrite helpers and per-flow state |
 
 The four paths do not form a version ladder. A vendor kernel may support one
@@ -85,7 +85,7 @@ attachment test.
 ### Upstream capability floor and validation targets
 
 Upstream Linux 5.7 introduced `bpf_sk_assign`, so older kernels without that
-backport cannot use `socket_assign`. netns/veth do not raise this helper floor,
+backport cannot use `socket_assign`. netns and delivery-link selection do not raise this helper floor,
 but version 5.7 or later does not prove that the selected programs, permissions,
 or routing work. Optional TCX requires newer kernel capabilities.
 
@@ -95,7 +95,10 @@ TCP/UDP, with IPv4/IPv6 round trips. That stable patch level backports the cgrou
 UDP recvmsg hooks introduced in mainline 5.2; do not assume every older 4.19
 patch level or vendor kernel has them. The 5.4 profile covers cgroup TCP/UDP
 (connected and unconnected UDP), packet rewrite and real reply delivery;
-5.10/6.6 cover the complete paths. Required 4.19/5.4 tests fail rather than skip.
+5.10/6.6 cover the complete paths. NETKIT-enabled 6.12.121, 6.18.67 and 7.3.8
+profiles additionally require the isolated delivery transaction to select an L2
+netkit pair; older profiles exercise the veth fallback. Required 4.19/5.4 tests
+fail rather than skip.
 This matrix is not a minimum-version promise for all vendor kernels. Validate
 the selected objects, attachment, and real traffic on the deployment kernel.
 
@@ -111,7 +114,8 @@ The following options, or their vendor equivalents, are required:
 | `CONFIG_NET_SCH_INGRESS` | Provides the `clsact` ingress and egress hooks. |
 | `CONFIG_NET_CLS_ACT` | Enables direct-action classifier results. |
 | `CONFIG_NET_NS` | Isolates local socket assignment and shared socket-assignment TCP/UDP listeners. |
-| `CONFIG_VETH` | Provides their bidirectional delivery link. |
+| `CONFIG_VETH` | Provides the compatibility bidirectional delivery link when netkit is unavailable. |
+| `CONFIG_NETKIT` | Optional Linux 6.7+ L2 delivery link; runtime falls back to veth when creation or setup is rejected. |
 | `CONFIG_INET` | IPv4 TCP/UDP and transparent sockets. |
 | `CONFIG_IPV6` | Required when local or shared IPv6 interception is enabled. |
 

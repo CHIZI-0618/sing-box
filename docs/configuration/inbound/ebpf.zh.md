@@ -257,7 +257,7 @@ raw-IP、PPP/PPPoE 和受支持的隧道链路应使用 `socket_assign`。local 
 `socket_assign` 和 local `socket_assign` 的 **TCP、UDP 都使用专用网络命名空间**，透明 UDP
 回包 socket 也位于其中，两种协议都不改写 IP 地址或端口。代理出站拨号、local cgroup
 监听器和 `packet_rewrite` 保持原有路径。这样可以隔离宿主 NAT 状态和端口占用；
-需要 netns/veth 支持及创建、进入命名空间的权限，参见[内核要求](../../manual/misc/ebpf-kernel-requirements.md)。
+需要专用 netns、netkit 或 veth 交付链路，以及创建、进入命名空间的权限；内核接受 netkit 时优先使用，否则自动回退 veth。参见[内核要求](../../manual/misc/ebpf-kernel-requirements.md)。
 
 ### shared.dns_mode
 

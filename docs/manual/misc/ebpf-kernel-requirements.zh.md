@@ -21,7 +21,7 @@ trie 安全检查是例外：受影响内核可能在探测动作本身执行时
 在普通 Linux 主机或 OpenWrt 路由器上，应以 root 运行 sing-box，或授予等价能力，通常
 需要 `CAP_BPF` 和 `CAP_NET_ADMIN`；旧内核还可能需要 `CAP_SYS_ADMIN`。目标配置必须
 提供所需的 BPF syscall、map、helper、TC classifier。local socket assignment 和 shared `socket_assign`
-的 TCP/UDP 均使用专用 netns，需要 `CONFIG_NET_NS`、`CONFIG_VETH`，以及创建/切换
+的 TCP/UDP 均使用专用 netns，需要 `CONFIG_NET_NS`，以及创建/切换
 命名空间所需的 `CAP_SYS_ADMIN`（新内核也需要）和配置链路/路由所需的 `CAP_NET_ADMIN`。
 这些机制早于 `bpf_sk_assign`，不会提高已有 socket-assignment 路径的主线内核能力门槛；
 但精简固件可能缺少这些配置。不会强制要求 Netkit、`bpf_redirect_peer` 或 TCX。
@@ -30,7 +30,8 @@ local `cgroup` 还需要可见且可写的 cgroup v2 层级。如果发行版没
 
 OpenWrt 内核模块必须与正在运行的目标内核和架构完全匹配。根据数据面，固件通常需要
 BPF、TC/scheduler classifier 和 veth 模块，常见包名包括 `kmod-bpf`、`kmod-sched-core`、
-`kmod-veth`，或拆分出的 `cls_bpf`/`act_bpf` 包；实际名称随发行版和版本变化。运行时
+`kmod-veth`，或拆分出的 `cls_bpf`/`act_bpf` 包；实际名称随发行版和版本变化。
+netkit 由 `CONFIG_NETKIT=y` 编入内核。运行时
 不需要 `bpftool`、`tc`、`ip`、libbpf 或 clang 可执行文件，sing-box 直接使用 BPF syscall
 和 netlink。请用与服务相同的接口、协议和数据面运行内置探测，再执行真实启动；非挂载
 探测不能证明路由、qdisc、sysctl 和 LSM 权限可用。
@@ -44,7 +45,7 @@ cgroup、TC、路由和 sysctl 操作。Android 15+ 及部分
 挂载或严格识别的 netd 放行程序替换路径。可选的 socket-release 和进程追踪 hook 被拒绝时，
 会回退有界 LRU 清理或用户态进程查询，不会自动判定主数据面不可用。
 
-local socket assignment 和 shared `socket_assign` 需要厂商 netns/veth/TC 与策略路由能力，SELinux
+local socket assignment 和 shared `socket_assign` 需要厂商 netns、netkit 或 veth、TC 与策略路由能力，SELinux
 还必须允许 `unshare`/`setns`。创建、切换和透明监听会在启动时实际验证；不支持时明确
 报错，不静默退回宿主监听。local cgroup 不需要 netns、veth 或 TC。
 `packet_rewrite` 要求以太网帧，`socket_assign` 支持文档中列出的 raw-IP、PPP 和隧道链路。
@@ -56,8 +57,8 @@ fingerprint、SELinux 拒绝日志、实际挂载/清理路径和接口帧类型
 | 数据面 | hook 与交付方式 | 链路要求 | 主要额外要求 |
 | --- | --- | --- | --- |
 | local `cgroup` | cgroup v2 socket-address hook 将目标改写为 token 地址 | 不挂载网络接口 | `CONFIG_CGROUP_BPF`、connect hook，以及启用地址族的 UDP sendmsg/recvmsg hook |
-| local `socket_assign` | 默认接口 egress → 专用 netns 的 veth ingress → TCP/UDP socket assignment | 以太网或受支持的 L3 帧 | netns、veth、TC classifier、私有策略路由、socket lookup/assignment 与 redirect helper |
-| shared `socket_assign` | 下游 ingress → 同一专用 netns → TCP/UDP 透明监听器 | 以太网、raw-IP、PPP/SLIP 或受支持隧道 | netns、veth、TC classifier、私有策略路由和 socket lookup/assignment helper |
+| local `socket_assign` | 默认接口 egress → 专用 netns 的 netkit/veth ingress → TCP/UDP socket assignment | 以太网或受支持的 L3 帧 | netns、netkit（Linux 6.7+，可选）或 veth、TC classifier、私有策略路由、socket lookup/assignment 与 redirect helper |
+| shared `socket_assign` | 下游 ingress → 同一专用 netns → TCP/UDP 透明监听器 | 以太网、raw-IP、PPP/SLIP 或受支持隧道 | netns、netkit（可选）或 veth、TC classifier、私有策略路由和 socket lookup/assignment helper |
 | shared `packet_rewrite` | 下游 ingress 改写请求，egress 恢复回复 | 仅以太网 | TC classifier、校验和/报文改写 helper 与逐 flow 状态 |
 
 这四条路径不是按内核版本递进的能力层级。厂商内核可能支持其中一条，却在另一条的
@@ -66,15 +67,16 @@ fingerprint、SELinux 拒绝日志、实际挂载/清理路径和接口帧类型
 ### 主线能力门槛与验证目标
 
 上游 Linux 5.7 才引入 `bpf_sk_assign`，因此没有相应回移的更旧内核不能使用
-`socket_assign`。netns/veth 本身不会进一步抬高这一 helper 门槛；但 5.7 或更新版本
+`socket_assign`。netns 和交付链路选择本身不会进一步抬高这一 helper 门槛；但 5.7 或更新版本
 也不代表所选程序、权限和路由一定可用。可选 TCX 需要更晚的内核能力。
 
 `cgroup` 与 `packet_rewrite` 是兼容性优先路径。库的 CI 增加受限的 4.19.325 配置：
 local cgroup 和 shared `packet_rewrite` 均测试 TCP/UDP，验证 IPv4/IPv6 双向流量。
 该稳定补丁版本已回移主线 5.2 引入的 cgroup UDP recvmsg hook，但不能假设所有更早的
 4.19 补丁版本或厂商内核都具备它。5.4 配置覆盖 cgroup TCP/UDP（包括 connected
-和 unconnected UDP）、packet rewrite 及真实回包；5.10、6.6 验证完整路径。
-4.19/5.4 的必选测试遇到跳过会失败。该矩阵不是对所有厂商内核的最低版本承诺，
+和 unconnected UDP）、packet rewrite 及真实回包；5.10、6.6 验证完整路径；启用
+NETKIT 的 6.12.121、6.18.67 和 7.3.8 还要求专用交付事务实际选中 L2 netkit，
+旧版本则验证 veth 回退。4.19/5.4 的必选测试遇到跳过会失败。该矩阵不是对所有厂商内核的最低版本承诺，
 部署仍以所选对象加载、挂载和真实流量验证为准。
 
 ## 内核配置
@@ -89,7 +91,8 @@ local cgroup 和 shared `packet_rewrite` 均测试 TCP/UDP，验证 IPv4/IPv6 �
 | `CONFIG_NET_SCH_INGRESS` | 提供 `clsact` ingress/egress hook。 |
 | `CONFIG_NET_CLS_ACT` | 支持 direct-action 分类结果。 |
 | `CONFIG_NET_NS` | local socket assignment 与 shared socket assignment 的 TCP/UDP 监听隔离。 |
-| `CONFIG_VETH` | local socket assignment 与 shared socket assignment 的双向交付链路。 |
+| `CONFIG_VETH` | netkit 不可用时，local socket assignment 与 shared socket assignment 的兼容双向交付链路。 |
+| `CONFIG_NETKIT` | Linux 6.7+ 可选的 L2 交付链路；创建或后续配置被拒绝时自动回退 veth。 |
 | `CONFIG_INET` | IPv4 TCP/UDP 和透明 socket。 |
 | `CONFIG_IPV6` | 启用 local 或 shared IPv6 接管时必需。 |
 

@@ -302,7 +302,9 @@ Local and shared `socket_assign` use a private network namespace for **both TCP
 and UDP**, including transparent UDP reply sockets. Neither protocol rewrites
 IP addresses or ports. Proxy outbound dialing, local cgroup listeners and
 `packet_rewrite` stay on their existing paths. This isolates listeners from
-host NAT state and occupied host ports. It requires netns/veth support and
+host NAT state and occupied host ports. It requires a private netns and a
+netkit or veth delivery link (netkit is preferred when the kernel accepts it,
+with automatic veth fallback), and
 permission to create and enter a namespace; see [kernel requirements](../../manual/misc/ebpf-kernel-requirements.md).
 
 ### shared.dns_mode
