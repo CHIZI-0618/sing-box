@@ -468,13 +468,13 @@ func (i *Inbound) newTCUDPReplySocket(source netip.AddrPort) (*net.UDPConn, func
 			_ = packetConnection.Close()
 			return nil, nil, rawErr
 		}
-		cookie, active, registerErr := selfBypass.RegisterEBPFSocket(rawConn)
+		registration, registerErr := selfBypass.RegisterSocket(rawConn)
 		if registerErr != nil {
 			_ = packetConnection.Close()
 			return nil, nil, E.Cause(registerErr, "register TC eBPF UDP reply socket")
 		}
-		if active {
-			cleanup = func() { _ = selfBypass.UnregisterEBPFSocket(cookie) }
+		if registration.Active() {
+			cleanup = func() { _ = selfBypass.UnregisterCookie(registration.Cookie) }
 		}
 	}
 	return udpConnection, cleanup, nil

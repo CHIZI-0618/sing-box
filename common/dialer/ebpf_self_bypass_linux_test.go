@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -24,42 +23,6 @@ import (
 
 	"github.com/database64128/tfo-go/v2"
 )
-
-type halfCloseTestConn struct {
-	net.Conn
-	readClosed, writeClosed bool
-	closes                  int
-}
-
-func (c *halfCloseTestConn) CloseRead() error  { c.readClosed = true; return nil }
-func (c *halfCloseTestConn) CloseWrite() error { c.writeClosed = true; return nil }
-func (c *halfCloseTestConn) Close() error      { c.closes++; return nil }
-
-func TestSelfBypassPreservesHalfClose(t *testing.T) {
-	underlying := &halfCloseTestConn{}
-	cleanups := 0
-	wrapped := &selfBypassConn{Conn: underlying, cleanup: func() { cleanups++ }}
-	if err := N.CloseWrite(wrapped); err != nil {
-		t.Fatal(err)
-	}
-	if err := N.CloseRead(wrapped); err != nil {
-		t.Fatal(err)
-	}
-	if !underlying.writeClosed || !underlying.readClosed || cleanups != 0 || underlying.closes != 0 {
-		t.Fatal("half close must reach the socket without unregistering it")
-	}
-	if N.UnwrapReader(wrapped) != underlying || N.UnwrapWriter(wrapped) != underlying {
-		t.Fatal("I/O capabilities must remain accessible")
-	}
-	var wait sync.WaitGroup
-	for range 8 {
-		wait.Go(func() { _ = wrapped.Close() })
-	}
-	wait.Wait()
-	if cleanups != 1 || underlying.closes != 1 {
-		t.Fatal("full close must run exactly once")
-	}
-}
 
 type noSelfBypassNetworkManager struct{ adapter.NetworkManager }
 
@@ -143,32 +106,7 @@ func (m *selfBypassTestNetworkManager) EBPFSelfBypass() *commonEBPF.SelfBypass {
 }
 
 func (m *selfBypassTestNetworkManager) EBPFSelfBypassRegistry() EBPFSelfBypassRegistry {
-	return selfBypassTestRegistry{tracker: m.tracker}
-}
-
-type selfBypassTestRegistry struct {
-	tracker *commonEBPF.SelfBypass
-}
-
-func (r selfBypassTestRegistry) NeedsUserspaceRegistration() bool {
-	return r.tracker.NeedsUserspaceRegistration()
-}
-
-func (r selfBypassTestRegistry) NeedsUserspaceUnregister() bool {
-	return r.tracker.NeedsUserspaceUnregister()
-}
-
-func (r selfBypassTestRegistry) RegisterEBPFSocket(rawConn syscall.RawConn) (uint64, bool, error) {
-	registration, err := r.tracker.RegisterSocket(rawConn)
-	return registration.Cookie, registration.Active(), err
-}
-
-func (r selfBypassTestRegistry) EBPFSocketCookie(rawConn syscall.RawConn) (uint64, error) {
-	return r.tracker.SocketCookie(rawConn)
-}
-
-func (r selfBypassTestRegistry) UnregisterEBPFSocket(cookie uint64) error {
-	return r.tracker.UnregisterSocket(commonEBPF.SocketRegistration{Cookie: cookie})
+	return m.tracker
 }
 
 func (*selfBypassTestNetworkManager) InterfaceFinder() control.InterfaceFinder {
