@@ -1107,6 +1107,8 @@ message EBPFUDPNATDiagnostics {
   uint64 writeCalls = 19;
   uint64 writeBatches = 20;
   uint64 writePackets = 21;
+  int64 queueBytes = 22;
+  int64 queueByteCapacity = 23;
 }
 
 message EBPFPolicyEpochDiagnostics {

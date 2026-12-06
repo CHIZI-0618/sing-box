@@ -291,14 +291,15 @@ func TestUDPNATOwnedPacketReleasedWhenQueueIsFull(t *testing.T) {
 	source := M.ParseSocksaddr("192.0.2.10:53000")
 	destination := M.ParseSocksaddr("1.1.1.1:53")
 	key := udpSessionKey{Source: source.AddrPort(), Scope: udpSessionScopeLocalTC}
-	for range 64 {
-		buffer := buf.NewPacket()
+	for range 100 {
+		buffer := buf.NewSize(4096)
+		buffer.Extend(4096)
 		service.NewPacketBuffer(key, buffer, source, destination, nil)
 	}
 	connection := receiveUDPNATTestConnection(t, connections)
 	natConn := connection.conn.(*udpNATConn)
-	if len(natConn.packetChan) != cap(natConn.packetChan) {
-		t.Fatalf("packet queue length = %d, want %d", len(natConn.packetChan), cap(natConn.packetChan))
+	if len(natConn.packetQueue) == 0 || len(natConn.packetQueue) >= 100 {
+		t.Fatalf("packet queue length = %d, want a byte-bounded partial queue", len(natConn.packetQueue))
 	}
 	overflow := buf.NewPacket()
 	_, _ = overflow.WriteString("overflow")
@@ -306,13 +307,17 @@ func TestUDPNATOwnedPacketReleasedWhenQueueIsFull(t *testing.T) {
 	if overflow.Cap() != 0 {
 		t.Fatal("owned packet dropped from a full queue was not released")
 	}
-	if diagnostics := service.diagnostics(); diagnostics.QueueDrops != 1 {
-		t.Fatalf("queue drops = %d, want 1", diagnostics.QueueDrops)
-	} else if diagnostics.QueueDepth != 64 {
-		t.Fatalf("queue diagnostics = depth %d, want 64", diagnostics.QueueDepth)
+	if diagnostics := service.diagnostics(); diagnostics.QueueDrops == 0 {
+		t.Fatalf("queue drops = %d, want at least one byte-budget drop", diagnostics.QueueDrops)
+	} else if diagnostics.QueueDepth != int64(len(natConn.packetQueue)) {
+		t.Fatalf("queue diagnostics = depth %d, want %d", diagnostics.QueueDepth, len(natConn.packetQueue))
 	}
-	for range 64 {
-		packet := <-natConn.packetChan
+	for len(natConn.packetQueue) > 0 {
+		natConn.packetAccess.Lock()
+		packet := natConn.packetQueue[0]
+		natConn.packetQueue[0] = nil
+		natConn.packetQueue = natConn.packetQueue[1:]
+		natConn.packetAccess.Unlock()
 		packet.Buffer.Release()
 		natConn.dequeuePacket(packet)
 	}

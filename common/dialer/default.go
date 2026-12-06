@@ -369,9 +369,9 @@ func (d *DefaultDialer) DialParallelNetwork(ctx context.Context, network string,
 		err       error
 	)
 	if !fastFallback {
-		conn, isPrimary, err = d.dialParallelInterface(ctx, dialer, network, destination, destinationAddresses, *strategy, fallbackDelay)
+		conn, isPrimary, err = d.dialParallelInterface(ctx, dialer, network, destination, destinationAddresses, *strategy, d.networkType, d.fallbackNetworkType, fallbackDelay)
 	} else {
-		conn, isPrimary, err = d.dialParallelInterfaceFastFallback(ctx, dialer, network, destination, destinationAddresses, *strategy, fallbackDelay, d.networkLastFallback.Store)
+		conn, isPrimary, err = d.dialParallelInterfaceFastFallback(ctx, dialer, network, destination, destinationAddresses, *strategy, d.networkType, d.fallbackNetworkType, fallbackDelay, d.networkLastFallback.Store)
 	}
 	if err != nil {
 		// bind interface failed on legacy xiaomi systems
@@ -418,7 +418,7 @@ func (d *DefaultDialer) ICMPControl() control.Func {
 	if d.networkStrategy == nil || d.defaultNetworkStrategy && len(d.networkType) == 0 {
 		return d.dialer4.Control
 	}
-	interfaceControl := d.serialInterfaceControl(*d.networkStrategy)
+	interfaceControl := d.serialInterfaceControl(*d.networkStrategy, d.networkType, d.fallbackNetworkType)
 	return control.Append(d.dialer4.Control, func(network, address string, conn syscall.RawConn) error {
 		err := interfaceControl(network, address, conn)
 		// bind interface failed on legacy xiaomi systems
@@ -458,7 +458,7 @@ func (d *DefaultDialer) listenSerialInterfacePacket(ctx context.Context, destina
 		network += "4"
 	}
 	listenConfig := d.udpListener
-	listenConfig.Control = control.Append(listenConfig.Control, d.serialInterfaceControl(*strategy))
+	listenConfig.Control = control.Append(listenConfig.Control, d.serialInterfaceControl(*strategy, d.networkType, d.fallbackNetworkType))
 	packetConn, err := listenConfig.ListenPacket(ctx, network, "")
 	if err != nil {
 		// bind interface failed on legacy xiaomi systems

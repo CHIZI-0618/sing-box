@@ -9888,6 +9888,8 @@ type EBPFUDPNATDiagnostics struct {
 	WriteCalls                     uint64                 `protobuf:"varint,19,opt,name=writeCalls,proto3" json:"writeCalls,omitempty"`
 	WriteBatches                   uint64                 `protobuf:"varint,20,opt,name=writeBatches,proto3" json:"writeBatches,omitempty"`
 	WritePackets                   uint64                 `protobuf:"varint,21,opt,name=writePackets,proto3" json:"writePackets,omitempty"`
+	QueueBytes                     int64                  `protobuf:"varint,22,opt,name=queueBytes,proto3" json:"queueBytes,omitempty"`
+	QueueByteCapacity              int64                  `protobuf:"varint,23,opt,name=queueByteCapacity,proto3" json:"queueByteCapacity,omitempty"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
 }
@@ -10058,6 +10060,20 @@ func (x *EBPFUDPNATDiagnostics) GetWriteBatches() uint64 {
 func (x *EBPFUDPNATDiagnostics) GetWritePackets() uint64 {
 	if x != nil {
 		return x.WritePackets
+	}
+	return 0
+}
+
+func (x *EBPFUDPNATDiagnostics) GetQueueBytes() int64 {
+	if x != nil {
+		return x.QueueBytes
+	}
+	return 0
+}
+
+func (x *EBPFUDPNATDiagnostics) GetQueueByteCapacity() int64 {
+	if x != nil {
+		return x.QueueByteCapacity
 	}
 	return 0
 }
@@ -11184,7 +11200,7 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x17assignmentLookupMissing\x18\x1d \x01(\x04R\x17assignmentLookupMissing\x124\n" +
 	"\x15assignmentLookupStale\x18\x1e \x01(\x04R\x15assignmentLookupStaleJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
-	"\x10\v\"\xf9\a\n" +
+	"\x10\v\"\xc7\b\n" +
 	"\x15EBPFUDPNATDiagnostics\x12&\n" +
 	"\x0eactiveSessions\x18\x01 \x01(\x03R\x0eactiveSessions\x12(\n" +
 	"\x0fcreatedSessions\x18\x02 \x01(\x04R\x0fcreatedSessions\x12,\n" +
@@ -11212,7 +11228,11 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"writeCalls\x18\x13 \x01(\x04R\n" +
 	"writeCalls\x12\"\n" +
 	"\fwriteBatches\x18\x14 \x01(\x04R\fwriteBatches\x12\"\n" +
-	"\fwritePackets\x18\x15 \x01(\x04R\fwritePacketsJ\x04\b\b\x10\tR\x18releaseNotificationDrops\"\xda\x01\n" +
+	"\fwritePackets\x18\x15 \x01(\x04R\fwritePackets\x12\x1e\n" +
+	"\n" +
+	"queueBytes\x18\x16 \x01(\x03R\n" +
+	"queueBytes\x12,\n" +
+	"\x11queueByteCapacity\x18\x17 \x01(\x03R\x11queueByteCapacityJ\x04\b\b\x10\tR\x18releaseNotificationDrops\"\xda\x01\n" +
 	"\x1aEBPFPolicyEpochDiagnostics\x12&\n" +
 	"\x0elocalConfirmed\x18\x01 \x01(\x04R\x0elocalConfirmed\x12$\n" +
 	"\rlocalExpected\x18\x02 \x01(\x04R\rlocalExpected\x12(\n" +

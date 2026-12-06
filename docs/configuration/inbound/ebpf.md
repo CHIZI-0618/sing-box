@@ -422,10 +422,15 @@ The diagnostics response carries a response-level `schemaVersion`, including
 when no eBPF inbound is running. Clients should use that value to version the
 whole response.
 
-Schema 31 groups fields by responsibility: `local`, `shared`, `selfBypass`,
+Schema 36 groups fields by responsibility: `local`, `shared`, `selfBypass`,
 `tc` (including `assignment` and `returns`), `udp`, `recovery`, and `policy`.
 Update API clients and the dashboard together with the server. This changes
 the diagnostics API, not inbound configuration or traffic policy.
+
+UDP NAT backpressure is applied by bytes rather than packet count. Each session
+is limited to 208 KiB and all sessions share a 32 MiB budget. Runtime
+diagnostics report current and maximum queued bytes; no new user configuration
+is required.
 
 Runtime diagnostics distinguish `recovery.currentIssue` from historical warnings and
 report sampled assignment/return-route peaks without extra scans. Deep map

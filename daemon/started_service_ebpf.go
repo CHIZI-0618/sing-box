@@ -143,6 +143,7 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 				ActiveSessions: int64(source.UDP.NAT.ActiveSessions), CreatedSessions: source.UDP.NAT.CreatedSessions,
 				CapacityEvictions: source.UDP.NAT.CapacityEvictions, QueueDrops: source.UDP.NAT.QueueDrops,
 				QueueDepth: int64(source.UDP.NAT.QueueDepth), QueueCapacity: int64(source.UDP.NAT.QueueCapacity),
+				QueueBytes: int64(source.UDP.NAT.QueueBytes), QueueByteCapacity: int64(source.UDP.NAT.QueueByteCapacity),
 				WriteCalls: source.UDP.NAT.WriteCalls, WriteBatches: source.UDP.NAT.WriteBatches, WritePackets: source.UDP.NAT.WritePackets,
 				SocketReleaseEvents: source.UDP.NAT.SocketReleaseEvents, SocketReleaseMatched: source.UDP.NAT.SocketReleaseMatched,
 				PendingReleaseCapacityRejected: source.UDP.NAT.PendingReleaseCapacityRejected,

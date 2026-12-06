@@ -261,6 +261,8 @@ type EBPFUDPNATDiagnostics struct {
 	QueueDrops                     uint64 `json:"queue_drops"`
 	QueueDepth                     int64  `json:"queue_depth"`
 	QueueCapacity                  int    `json:"queue_capacity"`
+	QueueBytes                     int64  `json:"queue_bytes"`
+	QueueByteCapacity              int64  `json:"queue_byte_capacity"`
 	WriteCalls                     uint64 `json:"write_calls"`
 	WriteBatches                   uint64 `json:"write_batches"`
 	WritePackets                   uint64 `json:"write_packets"`

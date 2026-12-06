@@ -73,11 +73,16 @@ External fragment interception is a separate design described in
 collects and renders those values; `daemon/started_service_ebpf.go` encodes them
 for the API. The daemon and dashboard use the same protobuf schema.
 
-Schema 31 groups path, self-bypass, TC, UDP, recovery and policy state, and adds
+Schema 36 groups path, self-bypass, TC, UDP, recovery and policy state, and adds
 `udp.nat.sendBusyDrops` and `udp.nat.sendTooLargeDrops` for reply losses. Removed
 protobuf field numbers are reserved. Update the server and dashboard together
 when changing the wire contract. Unknown or missing measurements must not be
 displayed as healthy zeroes, disabled features or successful recovery.
+
+UDP NAT admission is byte-based: each session is limited to 208 KiB and the
+service as a whole to 32 MiB. Diagnostics expose current and maximum queued
+bytes; the legacy packet-depth fields remain for wire compatibility and are not
+used as an admission limit.
 
 Lightweight snapshots must not enumerate maps. Deep inspection is cancellable,
 uses owned resource IDs and reports collection failures separately from empty

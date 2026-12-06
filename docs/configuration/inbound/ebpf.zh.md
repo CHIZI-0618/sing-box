@@ -365,11 +365,14 @@ Android `netd`、策略路由和防火墙 mark
 诊断响应在顶层携带 `schemaVersion`，即使当前没有运行中的 eBPF 入站也会返回。客户端
 应以该字段作为整份响应的版本。
 
-Schema 31 按职责将字段分为 `local`、`shared`、`selfBypass`、`tc`（含 `assignment`
+Schema 36 按职责将字段分为 `local`、`shared`、`selfBypass`、`tc`（含 `assignment`
 和 `returns`）、`udp`、`recovery` 以及 `policy`。API 客户端、dashboard 和服务端需要
 同步更新。这只改变诊断 API，不改变入站配置或流量策略。
 
 具体命令和计数解释见 [eBPF 问题排查](/zh/manual/misc/ebpf-troubleshooting/)。
+
+UDP NAT 背压现在按字节而不是按数据包数量执行：单个会话最多保留 208 KiB，所有会话共享
+32 MiB。运行态诊断会报告当前和最大排队字节数，不需要新增用户配置。
 
 ## 限制
 
