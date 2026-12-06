@@ -76,23 +76,14 @@ go build -tags "tag_a tag_b" ./cmd/sing-box
 
 除非您确实知道您正在启用什么，否则不建议更改默认构建标签列表。
 
-### eBPF 对象生成
+### eBPF
 
-`with_ebpf` 运行时是纯 Go。使用该标记构建 sing-box 不需要 cgo 或 Android NDK。
-只有修改 native BPF 源码后，维护者才需要使用 Android NDK r29 Clang 21 重新生成
-嵌入对象：
+`with_ebpf` 编译标签在 Linux 和 Android 上启用 eBPF 入站。
+嵌入对象由 sing-ebpf 提供，普通构建不需要 cgo、Android NDK、clang 或 libbpf。
 
-```sh
-ANDROID_NDK_HOME=/usr/share/android-ndk-r29 make ebpf_generate
-make ebpf_check
-```
-
-生成用 Makefile 会让 `bpf2go` Go 工具在构建主机上运行，因此最终交叉构建设置的
-`GOOS`/`GOARCH` 不会改变生成器的可执行文件格式。
-
-NDK 和 clang 只是维护者生成对象时的依赖。Linux、OpenWrt 和 root Android 用户使用仓库
-内嵌的纯 Go 对象构建，不需要 NDK、clang、cgo、bpftool、libbpf、`tc` 或 `ip` 可执行文件。
-修改 native BPF 或 Go/C ABI 后，必须重新生成并校验大小端对象，再更新消费者依赖。
+原生源码、对象生成和 ABI 维护说明集中在
+[sing-ebpf](https://github.com/CHIZI-0618/sing-ebpf/blob/v0.1.0-beta.4/DEVELOPING.md)。
+部署要求参阅[内核要求](/zh/manual/misc/ebpf-kernel-requirements/)。
 
 ## :material-wrench: 链接器标志
 

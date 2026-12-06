@@ -72,25 +72,15 @@ go build -tags "tag_a tag_b" ./cmd/sing-box
 
 It is not recommended to change the default build tag list unless you really know what you are adding.
 
-### eBPF object generation
+### eBPF
 
-The `with_ebpf` runtime is pure Go. Building sing-box with this tag does not
-require cgo or an Android NDK. Maintainers who change the native BPF sources
-must regenerate the embedded objects with Android NDK r29 Clang 21:
+The `with_ebpf` build tag enables the eBPF inbound on Linux and Android.
+Embedded objects are supplied by sing-ebpf; normal builds do not require cgo,
+an Android NDK, clang or libbpf.
 
-```sh
-ANDROID_NDK_HOME=/usr/share/android-ndk-r29 make ebpf_generate
-make ebpf_check
-```
-
-The generation Makefile runs the `bpf2go` Go tool on the build host, so a final
-`GOOS`/`GOARCH` cross-build does not change the generator's executable format.
-
-The NDK and clang are maintainer-only generation dependencies. Downstream Linux,
-OpenWrt, and root Android users build against the checked-in pure-Go objects and
-do not need the NDK, clang, cgo, bpftool, libbpf, `tc`, or `ip` executables.
-When changing native BPF or its Go/C ABI, regenerate and verify both little- and
-big-endian objects before updating the consumer dependency.
+Native sources, object generation and ABI maintenance belong to
+[sing-ebpf](https://github.com/CHIZI-0618/sing-ebpf/blob/v0.1.0-beta.4/DEVELOPING.md).
+See [Kernel requirements](/manual/misc/ebpf-kernel-requirements/) for deployment.
 
 ## :material-wrench: Linker Flags
 
