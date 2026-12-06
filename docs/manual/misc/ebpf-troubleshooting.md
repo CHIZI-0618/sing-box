@@ -144,10 +144,23 @@ positively identified sing-box state.
 
 ### Interpreting `sing-box api ebpf`
 
-Schema 31 groups runtime state into `local`, `shared`, `selfBypass`, `tc`, `udp`,
+Schema 37 groups runtime state into `local`, `shared`, `selfBypass`, `tc`, `udp`,
 `recovery`, and `policy`. Clients and servers must use the same schema; missing
 groups do not mean disabled features or zero counters. Field paths below use
 the API's JSON names. Standalone diagnostic output uses snake_case field names.
+
+Use `selections` for effective backend evidence. `probed: pass` alone does not
+mean a backend is active; require `verified: true` and a nonempty `selected`.
+Per-interface selections describe actual attachment and framing. Failed
+preliminary probes are not runtime fallback attempts. Map `metadata` comes from
+the resource owner; `observation: non_observable` is not a degraded map.
+
+`recovery.cgroupRingbufDropsKnown` indicates whether the cached kernel loss
+counter is available. `cgroupQueueOverflows` measures userspace enqueue loss,
+while `cgroupDeadlineOverflows` measures the bounded pending-release backlog.
+Reader failures and complete/partial/failed sweeps have separate counters.
+Compare their deltas rather than treating every historical loss as a current
+recovery failure.
 
 `udp.nat.sendBusyDrops` counts reply datagrams dropped after `ENOBUFS` or
 `ENOMEM`; `udp.nat.sendTooLargeDrops` counts replies rejected with `EMSGSIZE`.

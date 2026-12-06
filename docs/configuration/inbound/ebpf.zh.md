@@ -365,9 +365,18 @@ Android `netd`、策略路由和防火墙 mark
 诊断响应在顶层携带 `schemaVersion`，即使当前没有运行中的 eBPF 入站也会返回。客户端
 应以该字段作为整份响应的版本。
 
-Schema 36 按职责将字段分为 `local`、`shared`、`selfBypass`、`tc`（含 `assignment`
+Schema 37 按职责将字段分为 `local`、`shared`、`selfBypass`、`tc`（含 `assignment`
 和 `returns`）、`udp`、`recovery` 以及 `policy`。API 客户端、dashboard 和服务端需要
 同步更新。这只改变诊断 API，不改变入站配置或流量策略。
+
+`selections` 报告各机制的请求值、实际选择、初步探测、运行态验证阶段与已尝试的回退。
+只有 `verified: true` 且 `selected` 非空的条目才表示实际生效的 backend。
+每个接口分别报告实际的 TCX/clsact 挂载与数据包格式。map 的 `metadata` 提供用途、
+生命周期、可观测性与压力阈值；`non_observable` 不表示占用异常。
+
+恢复状态分别报告内核事件丢失、用户空间队列溢出、待清理 deadline 溢出、reader 失败与
+扫描结果。只有 `recovery.cgroupRingbufDropsKnown` 为 true 时，ring-buffer 丢事件计数
+才可用。缺失或不可用的测量不能视为零。
 
 具体命令和计数解释见 [eBPF 问题排查](/zh/manual/misc/ebpf-troubleshooting/)。
 

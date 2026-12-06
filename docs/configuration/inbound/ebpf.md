@@ -422,10 +422,22 @@ The diagnostics response carries a response-level `schemaVersion`, including
 when no eBPF inbound is running. Clients should use that value to version the
 whole response.
 
-Schema 36 groups fields by responsibility: `local`, `shared`, `selfBypass`,
+Schema 37 groups fields by responsibility: `local`, `shared`, `selfBypass`,
 `tc` (including `assignment` and `returns`), `udp`, `recovery`, and `policy`.
 Update API clients and the dashboard together with the server. This changes
 the diagnostics API, not inbound configuration or traffic policy.
+
+`selections` reports each requested and selected backend, its preliminary probe,
+runtime verification stage and attempted fallbacks. Only an entry with
+`verified: true` and a nonempty `selected` identifies the effective backend.
+Actual TCX/clsact attachments and packet framing are reported per interface.
+Map `metadata` describes purpose, lifecycle, observability and pressure
+thresholds; `non_observable` does not indicate unhealthy occupancy.
+
+Recovery distinguishes kernel event loss, userspace queue overflow, deadline
+backlog overflow, reader failure and scan outcomes. A ring-buffer loss count is
+available only when `recovery.cgroupRingbufDropsKnown` is true. Missing or
+unavailable measurements must not be interpreted as zero.
 
 UDP NAT backpressure is applied by bytes rather than packet count. Each session
 is limited to 208 KiB and all sessions share a 32 MiB budget. Runtime

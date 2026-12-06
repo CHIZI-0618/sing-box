@@ -73,11 +73,29 @@ External fragment interception is a separate design described in
 collects and renders those values; `daemon/started_service_ebpf.go` encodes them
 for the API. The daemon and dashboard use the same protobuf schema.
 
-Schema 36 groups path, self-bypass, TC, UDP, recovery and policy state, and adds
-`udp.nat.sendBusyDrops` and `udp.nat.sendTooLargeDrops` for reply losses. Removed
-protobuf field numbers are reserved. Update the server and dashboard together
-when changing the wire contract. Unknown or missing measurements must not be
-displayed as healthy zeroes, disabled features or successful recovery.
+Schema 37 adds owner-provided `selections`, per-attachment selection evidence,
+map `metadata`, and separate recovery loss and scan outcomes. `requested` and
+`probed` describe a candidate; only `verified` with a nonempty `selected`
+identifies a working backend. An object load does not prove that an optional
+SK_LOOKUP attachment succeeded. Removed protobuf field numbers are reserved.
+Update the server and dashboard together when changing the wire contract.
+Unknown or missing measurements must not be displayed as healthy zeroes,
+disabled features or successful recovery.
+
+Selection keys are scoped by owner: `self.`, `cgroup.`, `tc.` and
+`shared_rewrite.`. Attachments carry their own TCX/clsact and framing evidence.
+The library records only attempted runtime fallbacks, not failed preliminary
+probes. Consumers must not reconstruct the active backend from those probes,
+kernel versions or map names.
+
+Map metadata supplies purpose, lifecycle, observability and pressure thresholds.
+`non_observable` is neutral, not degraded. The dashboard consumes the owner's
+pressure classification instead of calculating health from occupancy alone.
+Recovery reports kernel event drops, userspace queue overflows, pending-deadline
+overflows, reader failures and sweep outcomes independently.
+`recovery.cgroupRingbufDropsKnown` distinguishes an actual watchdog sample from
+an unavailable counter; diagnostics reuse that cached sample without reading
+the map again.
 
 UDP NAT admission is byte-based: each session is limited to 208 KiB and the
 service as a whole to 32 MiB. Diagnostics expose current and maximum queued
@@ -87,6 +105,12 @@ used as an admission limit.
 Lightweight snapshots must not enumerate maps. Deep inspection is cancellable,
 uses owned resource IDs and reports collection failures separately from empty
 state. Keep packet-path diagnostics free of scans and logs.
+
+Socket registration and close wrappers use sing-ebpf's `SocketRegistry` and
+lifecycle helpers. The library owns cookies and BPF operations; sing-box keeps
+parallel-dial rollback, lazy/TFO behavior, external listener ownership and route
+policy. Recovery uses the library's bounded scheduler and shared maintenance
+primitives. Do not add a second timer loop or socket wrapper in this package.
 
 ## Verification
 

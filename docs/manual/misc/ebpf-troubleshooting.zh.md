@@ -121,9 +121,19 @@ assignment 记录。记录可能已被另一个 reader 消费、在网络切换�
 
 ### 解读 `sing-box api ebpf`
 
-Schema 31 将运行状态分为 `local`、`shared`、`selfBypass`、`tc`、`udp`、`recovery`
+Schema 37 将运行状态分为 `local`、`shared`、`selfBypass`、`tc`、`udp`、`recovery`
 和 `policy`。客户端与服务端需要使用相同的 schema；缺失分组不表示功能未启用或计数为零。
 下文使用 API JSON 字段路径，独立诊断输出使用 snake_case 字段名。
+
+实际 backend 以 `selections` 为准。只有 `probed: pass` 不表示已启用，还需要
+`verified: true` 且 `selected` 非空。接口级 selection 报告实际挂载和数据包格式，
+初步探测失败不属于运行态回退记录。map 的 `metadata` 由资源所有者提供，
+`observation: non_observable` 不表示 map 异常。
+
+`recovery.cgroupRingbufDropsKnown` 表示缓存的内核丢事件计数是否可用。
+`cgroupQueueOverflows` 统计用户空间入队丢失，`cgroupDeadlineOverflows` 统计有界的
+待清理 release backlog 溢出。reader 失败及完整、部分、失败扫描有独立计数。
+应比较各计数的增量，不能把历史丢失统一视为当前恢复失败。
 
 `udp.nat.sendBusyDrops` 记录回包因 `ENOBUFS` 或 `ENOMEM` 丢弃的数量；
 `udp.nat.sendTooLargeDrops` 记录因 `EMSGSIZE` 丢弃的回包数量。
