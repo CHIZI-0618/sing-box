@@ -262,6 +262,9 @@ func (r *retryTestTCRuntime) Backend() *commonEBPF.TCBackend { return nil }
 func (r *retryTestTCRuntime) TCDiagnostics() commonEBPF.TCDiagnostics {
 	return commonEBPF.TCDiagnostics{}
 }
+func (r *retryTestTCRuntime) RuntimeResources() commonEBPF.RuntimeResources {
+	return commonEBPF.RuntimeResources{}
+}
 func (r *retryTestTCRuntime) Reconcile(string, []string, []netip.Addr) error { return nil }
 func (r *retryTestTCRuntime) HealthCheck(string, []string, []netip.Addr) (bool, error) {
 	return true, nil
@@ -274,6 +277,7 @@ func (r *retryTestTCRuntime) AttachmentDiagnostics() []commonEBPF.AttachmentInfo
 	return nil
 }
 func (r *retryTestTCRuntime) UpdateHostAddresses([]netip.Addr) error { return nil }
+func (r *retryTestTCRuntime) SetNetworkGeneration(uint32) error      { return nil }
 func (r *retryTestTCRuntime) Disable() error                         { return nil }
 func (r *retryTestTCRuntime) IsClosed() bool                         { return r.closed }
 func (r *retryTestTCRuntime) Close() error {

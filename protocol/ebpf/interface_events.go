@@ -60,12 +60,12 @@ func (i *Inbound) InterfaceUpdated(ctx context.Context) {
 			i.requestCgroupRecoveryExpirySweep()
 		}
 	}
-	if backend := i.tcBackend(); backend != nil {
+	if dataPlane := i.tcDataPlaneInstance(); dataPlane != nil {
 		generation := uint32(i.networkGeneration)
 		if generation == 0 {
 			generation = 1
 		}
-		if err := backend.SetNetworkGeneration(generation); err != nil {
+		if err := dataPlane.SetNetworkGeneration(generation); err != nil {
 			i.interfaceWarnings.reconcile.warn(i.logger, "advance TC eBPF network generation after network change: ", err)
 		}
 	}

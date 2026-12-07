@@ -10,15 +10,22 @@ import (
 )
 
 type testTCRuntime struct {
-	backend     *commonEBPF.TCBackend
-	networkInfo commonEBPF.TCNetworkInfo
-	attachments []commonEBPF.AttachmentInfo
-	closed      bool
+	backend           *commonEBPF.TCBackend
+	networkInfo       commonEBPF.TCNetworkInfo
+	attachments       []commonEBPF.AttachmentInfo
+	networkGeneration uint32
+	closed            bool
 }
 
 func (r *testTCRuntime) Backend() *commonEBPF.TCBackend { return r.backend }
 func (r *testTCRuntime) TCDiagnostics() commonEBPF.TCDiagnostics {
 	return commonEBPF.TCDiagnostics{NetworkInfo: r.networkInfo}
+}
+func (r *testTCRuntime) RuntimeResources() commonEBPF.RuntimeResources {
+	if r.backend == nil {
+		return commonEBPF.RuntimeResources{}
+	}
+	return r.backend.RuntimeResources()
 }
 func (r *testTCRuntime) Reconcile(string, []string, []netip.Addr) error { return nil }
 func (r *testTCRuntime) HealthCheck(string, []string, []netip.Addr) (bool, error) {
@@ -30,9 +37,16 @@ func (r *testTCRuntime) AttachmentDiagnostics() []commonEBPF.AttachmentInfo {
 	return append([]commonEBPF.AttachmentInfo(nil), r.attachments...)
 }
 func (r *testTCRuntime) UpdateHostAddresses([]netip.Addr) error { return nil }
-func (r *testTCRuntime) Disable() error                         { return nil }
-func (r *testTCRuntime) IsClosed() bool                         { return r.closed }
-func (r *testTCRuntime) Close() error                           { r.closed = true; return nil }
+func (r *testTCRuntime) SetNetworkGeneration(generation uint32) error {
+	r.networkGeneration = generation
+	if r.backend == nil {
+		return nil
+	}
+	return r.backend.SetNetworkGeneration(generation)
+}
+func (r *testTCRuntime) Disable() error { return nil }
+func (r *testTCRuntime) IsClosed() bool { return r.closed }
+func (r *testTCRuntime) Close() error   { r.closed = true; return nil }
 
 type testSharedKernelRuntime struct {
 	backend     *commonEBPF.SharedPacketRewriteBackend

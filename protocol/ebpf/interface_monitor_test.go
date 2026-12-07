@@ -99,6 +99,8 @@ func TestNetworkStateResetUsesCoordinatedInterfaceUpdate(t *testing.T) {
 		networkManager:   &testInterfaceNetworkManager{defaultMonitor: defaultMonitor},
 		inboundResources: inboundResources{udpNat: service},
 	}
+	tcRuntime := &testTCRuntime{}
+	inbound.setTCDataPlane(tcRuntime)
 	source := M.ParseSocksaddr("192.0.2.10:53000")
 	destination := M.ParseSocksaddr("198.51.100.1:443")
 	key := udpSessionKey{Source: source.AddrPort(), Scope: udpSessionScopeLocalCgroup, SocketCookie: 1}
@@ -121,6 +123,9 @@ func TestNetworkStateResetUsesCoordinatedInterfaceUpdate(t *testing.T) {
 	}
 	if current := inbound.monitoredDefaultInterfaceName(); current != "rmnet_data0" {
 		t.Fatalf("unexpected coordinated default interface: %q", current)
+	}
+	if tcRuntime.networkGeneration == 0 {
+		t.Fatal("coordinated update did not advance the TC runtime generation")
 	}
 }
 
