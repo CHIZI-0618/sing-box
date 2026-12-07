@@ -7755,28 +7755,29 @@ func (x *EBPFMapOccupancyDiagnostics) GetError() string {
 }
 
 type EBPFMapDiagnostics struct {
-	state             protoimpl.MessageState `protogen:"open.v1"`
-	Id                uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name              string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Type              string                 `protobuf:"bytes,3,opt,name=type,proto3" json:"type,omitempty"`
-	MaxEntries        uint32                 `protobuf:"varint,4,opt,name=maxEntries,proto3" json:"maxEntries,omitempty"`
-	KeySize           uint32                 `protobuf:"varint,5,opt,name=keySize,proto3" json:"keySize,omitempty"`
-	ValueSize         uint32                 `protobuf:"varint,6,opt,name=valueSize,proto3" json:"valueSize,omitempty"`
-	Flags             uint32                 `protobuf:"varint,7,opt,name=flags,proto3" json:"flags,omitempty"`
-	Entries           uint32                 `protobuf:"varint,8,opt,name=entries,proto3" json:"entries,omitempty"`
-	Supported         bool                   `protobuf:"varint,9,opt,name=supported,proto3" json:"supported,omitempty"`
-	Error             string                 `protobuf:"bytes,10,opt,name=error,proto3" json:"error,omitempty"`
-	Pressure          string                 `protobuf:"bytes,11,opt,name=pressure,proto3" json:"pressure,omitempty"`
-	Category          string                 `protobuf:"bytes,12,opt,name=category,proto3" json:"category,omitempty"`
-	OccupancyMode     string                 `protobuf:"bytes,13,opt,name=occupancyMode,proto3" json:"occupancyMode,omitempty"`
-	EvictionMode      string                 `protobuf:"bytes,14,opt,name=evictionMode,proto3" json:"evictionMode,omitempty"`
-	AdmissionCritical bool                   `protobuf:"varint,15,opt,name=admissionCritical,proto3" json:"admissionCritical,omitempty"`
-	AllocationMode    string                 `protobuf:"bytes,16,opt,name=allocationMode,proto3" json:"allocationMode,omitempty"`
-	OccupancyReason   string                 `protobuf:"bytes,17,opt,name=occupancyReason,proto3" json:"occupancyReason,omitempty"`
-	EntryBreakdown    []*EBPFMapEntryCount   `protobuf:"bytes,18,rep,name=entryBreakdown,proto3" json:"entryBreakdown,omitempty"`
-	Metadata          *EBPFMapSemantics      `protobuf:"bytes,19,opt,name=metadata,proto3" json:"metadata,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Id                  uint32                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name                string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Type                string                 `protobuf:"bytes,3,opt,name=type,proto3" json:"type,omitempty"`
+	MaxEntries          uint32                 `protobuf:"varint,4,opt,name=maxEntries,proto3" json:"maxEntries,omitempty"`
+	KeySize             uint32                 `protobuf:"varint,5,opt,name=keySize,proto3" json:"keySize,omitempty"`
+	ValueSize           uint32                 `protobuf:"varint,6,opt,name=valueSize,proto3" json:"valueSize,omitempty"`
+	Flags               uint32                 `protobuf:"varint,7,opt,name=flags,proto3" json:"flags,omitempty"`
+	Entries             uint32                 `protobuf:"varint,8,opt,name=entries,proto3" json:"entries,omitempty"`
+	Supported           bool                   `protobuf:"varint,9,opt,name=supported,proto3" json:"supported,omitempty"`
+	Error               string                 `protobuf:"bytes,10,opt,name=error,proto3" json:"error,omitempty"`
+	Pressure            string                 `protobuf:"bytes,11,opt,name=pressure,proto3" json:"pressure,omitempty"`
+	Category            string                 `protobuf:"bytes,12,opt,name=category,proto3" json:"category,omitempty"`
+	OccupancyMode       string                 `protobuf:"bytes,13,opt,name=occupancyMode,proto3" json:"occupancyMode,omitempty"`
+	EvictionMode        string                 `protobuf:"bytes,14,opt,name=evictionMode,proto3" json:"evictionMode,omitempty"`
+	AdmissionCritical   bool                   `protobuf:"varint,15,opt,name=admissionCritical,proto3" json:"admissionCritical,omitempty"`
+	AllocationMode      string                 `protobuf:"bytes,16,opt,name=allocationMode,proto3" json:"allocationMode,omitempty"`
+	OccupancyReason     string                 `protobuf:"bytes,17,opt,name=occupancyReason,proto3" json:"occupancyReason,omitempty"`
+	EntryBreakdown      []*EBPFMapEntryCount   `protobuf:"bytes,18,rep,name=entryBreakdown,proto3" json:"entryBreakdown,omitempty"`
+	Metadata            *EBPFMapSemantics      `protobuf:"bytes,19,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	ObservationFallback string                 `protobuf:"bytes,20,opt,name=observationFallback,proto3" json:"observationFallback,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *EBPFMapDiagnostics) Reset() {
@@ -7940,6 +7941,13 @@ func (x *EBPFMapDiagnostics) GetMetadata() *EBPFMapSemantics {
 		return x.Metadata
 	}
 	return nil
+}
+
+func (x *EBPFMapDiagnostics) GetObservationFallback() string {
+	if x != nil {
+		return x.ObservationFallback
+	}
+	return ""
 }
 
 type EBPFMapSemantics struct {
@@ -11195,7 +11203,7 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x1bEBPFMapOccupancyDiagnostics\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12.\n" +
 	"\x04maps\x18\x02 \x03(\v2\x1a.daemon.EBPFMapDiagnosticsR\x04maps\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\x83\x05\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xb5\x05\n" +
 	"\x12EBPFMapDiagnostics\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -11218,7 +11226,8 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x0eallocationMode\x18\x10 \x01(\tR\x0eallocationMode\x12(\n" +
 	"\x0foccupancyReason\x18\x11 \x01(\tR\x0foccupancyReason\x12A\n" +
 	"\x0eentryBreakdown\x18\x12 \x03(\v2\x19.daemon.EBPFMapEntryCountR\x0eentryBreakdown\x124\n" +
-	"\bmetadata\x18\x13 \x01(\v2\x18.daemon.EBPFMapSemanticsR\bmetadata\"\xde\x01\n" +
+	"\bmetadata\x18\x13 \x01(\v2\x18.daemon.EBPFMapSemanticsR\bmetadata\x120\n" +
+	"\x13observationFallback\x18\x14 \x01(\tR\x13observationFallback\"\xde\x01\n" +
 	"\x10EBPFMapSemantics\x12\x18\n" +
 	"\apurpose\x18\x01 \x01(\tR\apurpose\x12\x1c\n" +
 	"\tlifecycle\x18\x02 \x01(\tR\tlifecycle\x12\x1e\n" +

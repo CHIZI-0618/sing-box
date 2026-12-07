@@ -63,6 +63,7 @@ func marshalEBPFKernelRuntime(source adapter.EBPFKernelRuntimeDiagnostics) *EBPF
 			Supported: item.Supported, Error: item.Error, OccupancyMode: item.OccupancyMode,
 			EvictionMode: item.EvictionMode, AdmissionCritical: item.AdmissionCritical,
 			AllocationMode: item.AllocationMode, OccupancyReason: item.OccupancyReason,
+			ObservationFallback: item.ObservationFallback,
 		}
 		for _, count := range item.EntryBreakdown {
 			destinationMap.EntryBreakdown = append(destinationMap.EntryBreakdown, &EBPFMapEntryCount{Kind: count.Kind, Entries: count.Entries})

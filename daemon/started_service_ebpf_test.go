@@ -206,7 +206,7 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 				Maps: []adapter.EBPFMapDiagnostics{{
 					ID: 7, Name: "sb_tcp_redirect", Category: "runtime", Type: "LRUHash", MaxEntries: 4096, Entries: 3, Pressure: "healthy", Supported: true,
 					OccupancyMode: "exact_scan", EvictionMode: "lru_safe_cache", AdmissionCritical: true,
-					AllocationMode: "dynamic", OccupancyReason: "", EntryBreakdown: []adapter.EBPFMapEntryCount{{Kind: "self_bypass", Entries: 3}},
+					AllocationMode: "dynamic", ObservationFallback: "kernel_count_unavailable", EntryBreakdown: []adapter.EBPFMapEntryCount{{Kind: "self_bypass", Entries: 3}},
 				}},
 			},
 		}},
@@ -257,7 +257,8 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 		t.Fatalf("UDP receive diagnostics lost during marshalling: %+v", diagnostics.Udp.Receive)
 	}
 	mapDiagnostics := response.KernelRuntime.MapOccupancy.Maps[0]
-	if mapDiagnostics.AllocationMode != "dynamic" || len(mapDiagnostics.EntryBreakdown) != 1 || mapDiagnostics.EntryBreakdown[0].Entries != 3 {
+	if mapDiagnostics.AllocationMode != "dynamic" || mapDiagnostics.ObservationFallback != "kernel_count_unavailable" ||
+		len(mapDiagnostics.EntryBreakdown) != 1 || mapDiagnostics.EntryBreakdown[0].Entries != 3 {
 		t.Fatalf("map semantics lost during marshalling: %+v", mapDiagnostics)
 	}
 	if diagnostics.Tag != "ebpf-in" || diagnostics.ObservedAt != observedAt.UnixMilli() {

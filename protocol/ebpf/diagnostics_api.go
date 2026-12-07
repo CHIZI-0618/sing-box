@@ -81,7 +81,7 @@ func (i *Inbound) EBPFKernelRuntime(ctx context.Context) adapter.EBPFKernelRunti
 	i.lifecycleAccess.Lock()
 	owners := []kernelRuntimeOwner{
 		i.cgroupBackendInstance(),
-		i.tcBackend(),
+		i.tcDataPlaneInstance(),
 		i.selfBypass,
 	}
 	if tracker, ok := i.processTracker.(kernelRuntimeOwner); ok {
@@ -122,25 +122,26 @@ func kernelRuntimeForAPI(observedAt time.Time, runtimeState commonEBPF.RuntimeSt
 			breakdown = append(breakdown, adapter.EBPFMapEntryCount{Kind: count.Kind, Entries: count.Entries})
 		}
 		maps = append(maps, adapter.EBPFMapDiagnostics{
-			Metadata:          adapter.EBPFMapSemantics(item.Metadata),
-			ID:                uint32(item.ID),
-			Name:              item.Name,
-			Category:          string(item.Category),
-			Type:              item.Type,
-			MaxEntries:        item.MaxEntries,
-			KeySize:           item.KeySize,
-			ValueSize:         item.ValueSize,
-			Flags:             item.Flags,
-			Entries:           item.Entries,
-			Supported:         item.Supported,
-			Error:             item.Error,
-			Pressure:          item.Pressure,
-			OccupancyMode:     item.OccupancyMode,
-			EvictionMode:      item.EvictionMode,
-			AdmissionCritical: item.AdmissionCritical,
-			AllocationMode:    item.AllocationMode,
-			OccupancyReason:   item.OccupancyReason,
-			EntryBreakdown:    breakdown,
+			Metadata:            adapter.EBPFMapSemantics(item.Metadata),
+			ID:                  uint32(item.ID),
+			Name:                item.Name,
+			Category:            string(item.Category),
+			Type:                item.Type,
+			MaxEntries:          item.MaxEntries,
+			KeySize:             item.KeySize,
+			ValueSize:           item.ValueSize,
+			Flags:               item.Flags,
+			Entries:             item.Entries,
+			Supported:           item.Supported,
+			Error:               item.Error,
+			Pressure:            item.Pressure,
+			OccupancyMode:       item.OccupancyMode,
+			EvictionMode:        item.EvictionMode,
+			AdmissionCritical:   item.AdmissionCritical,
+			AllocationMode:      item.AllocationMode,
+			OccupancyReason:     item.OccupancyReason,
+			ObservationFallback: item.ObservationFallback,
+			EntryBreakdown:      breakdown,
 		})
 	}
 	diagnostics := adapter.EBPFKernelRuntimeDiagnostics{

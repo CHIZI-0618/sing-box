@@ -865,6 +865,7 @@ message EBPFMapDiagnostics {
   string occupancyReason = 17;
   repeated EBPFMapEntryCount entryBreakdown = 18;
   EBPFMapSemantics metadata = 19;
+  string observationFallback = 20;
 }
 
 message EBPFMapSemantics {
