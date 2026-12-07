@@ -157,6 +157,7 @@ func (i *Inbound) takeSharedRewrite() *sharedRewrite {
 func (i *Inbound) setTCDataPlane(dataPlane tcRuntime) {
 	i.tcDataPlaneAccess.Lock()
 	i.tcDataPlane = dataPlane
+	i.pendingTCNetworkGeneration = 0
 	i.tcDataPlaneAccess.Unlock()
 }
 
@@ -164,6 +165,7 @@ func (i *Inbound) takeTCDataPlane() tcRuntime {
 	i.tcDataPlaneAccess.Lock()
 	dataPlane := i.tcDataPlane
 	i.tcDataPlane = nil
+	i.pendingTCNetworkGeneration = 0
 	i.tcDataPlaneAccess.Unlock()
 	return dataPlane
 }
@@ -172,6 +174,12 @@ func (i *Inbound) tcDataPlaneInstance() tcRuntime {
 	i.tcDataPlaneAccess.RLock()
 	defer i.tcDataPlaneAccess.RUnlock()
 	return i.tcDataPlane
+}
+
+func (i *Inbound) pendingTCNetworkGenerationValue() uint32 {
+	i.tcDataPlaneAccess.RLock()
+	defer i.tcDataPlaneAccess.RUnlock()
+	return i.pendingTCNetworkGeneration
 }
 
 func (i *Inbound) reconcileTCDataPlane(localInterface string, sharedInterfaces []string, hostAddresses []netip.Addr) error {

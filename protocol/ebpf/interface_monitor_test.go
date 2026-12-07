@@ -4,13 +4,16 @@ package ebpf
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
+	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/x/list"
@@ -101,6 +104,9 @@ func TestNetworkStateResetUsesCoordinatedInterfaceUpdate(t *testing.T) {
 	}
 	tcRuntime := &testTCRuntime{}
 	inbound.setTCDataPlane(tcRuntime)
+	if initial := tcNetworkGeneration(inbound.ensureNetworkGeneration()); initial != 1 {
+		t.Fatalf("initial TC network generation = %d, want 1", initial)
+	}
 	source := M.ParseSocksaddr("192.0.2.10:53000")
 	destination := M.ParseSocksaddr("198.51.100.1:443")
 	key := udpSessionKey{Source: source.AddrPort(), Scope: udpSessionScopeLocalCgroup, SocketCookie: 1}
@@ -115,6 +121,16 @@ func TestNetworkStateResetUsesCoordinatedInterfaceUpdate(t *testing.T) {
 	if count := service.cache.Len(); count != 1 {
 		t.Fatalf("raw interface update purged UDP sessions: %d", count)
 	}
+	if len(tcRuntime.networkGenerations) != 0 {
+		t.Fatalf("raw interface update advanced TC network generation: %v", tcRuntime.networkGenerations)
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	inbound.InterfaceUpdated(canceledCtx)
+	if len(tcRuntime.networkGenerations) != 0 || inbound.currentNetworkGeneration() != 1 {
+		t.Fatalf("canceled interface update advanced state: generations=%v current=%d", tcRuntime.networkGenerations, inbound.currentNetworkGeneration())
+	}
 
 	defaultMonitor.current = &control.Interface{Name: "rmnet_data0", Index: 19}
 	inbound.InterfaceUpdated(context.Background())
@@ -124,8 +140,130 @@ func TestNetworkStateResetUsesCoordinatedInterfaceUpdate(t *testing.T) {
 	if current := inbound.monitoredDefaultInterfaceName(); current != "rmnet_data0" {
 		t.Fatalf("unexpected coordinated default interface: %q", current)
 	}
-	if tcRuntime.networkGeneration == 0 {
-		t.Fatal("coordinated update did not advance the TC runtime generation")
+	if !slices.Equal(tcRuntime.networkGenerations, []uint32{2}) {
+		t.Fatalf("first coordinated interface update TC network generations = %v, want [2]", tcRuntime.networkGenerations)
+	}
+
+	inbound.InterfaceUpdated(context.Background())
+	if !slices.Equal(tcRuntime.networkGenerations, []uint32{2, 3}) {
+		t.Fatalf("second coordinated interface update TC network generations = %v, want [2 3]", tcRuntime.networkGenerations)
+	}
+}
+
+func TestAdvanceNetworkGenerationWraps31BitBoundary(t *testing.T) {
+	inbound := &Inbound{
+		inboundDiagnostics: inboundDiagnostics{networkGeneration: uint64(tcNetworkGenerationMask - 1)},
+	}
+	got := []uint32{
+		tcNetworkGeneration(inbound.advanceNetworkGeneration()),
+		tcNetworkGeneration(inbound.advanceNetworkGeneration()),
+		tcNetworkGeneration(inbound.advanceNetworkGeneration()),
+	}
+	want := []uint32{tcNetworkGenerationMask, 1, 2}
+	if !slices.Equal(got, want) {
+		t.Fatalf("wrapped TC network generations = %v, want %v", got, want)
+	}
+}
+
+func TestNetworkGenerationRetryOnTransientSetError(t *testing.T) {
+	defaultMonitor := &testDefaultInterfaceMonitor{current: &control.Interface{Name: "wlan0", Index: 8}}
+	updates := make(chan struct{}, 1)
+	attempts := 0
+	tcRuntime := &testTCRuntime{
+		setNetworkGeneration: func(uint32) error {
+			attempts++
+			if attempts <= 2 {
+				return errors.New("transient control map update failure")
+			}
+			return nil
+		},
+	}
+	inbound := &Inbound{
+		logger: logger.NOP(),
+		networkManager: &testInterfaceNetworkManager{
+			defaultMonitor: defaultMonitor,
+			finder:         control.NewDefaultInterfaceFinder(),
+		},
+		inboundWorkers: inboundWorkers{interfaceMonitor: tcInterfaceMonitor{network: &testNetworkUpdateMonitor{}, updates: updates}},
+	}
+	inbound.setTCDataPlane(tcRuntime)
+
+	inbound.InterfaceUpdated(context.Background())
+	if len(updates) != 1 {
+		t.Fatalf("failed network generation update did not wake reconcile: len(updates)=%d", len(updates))
+	}
+	if pending := inbound.pendingTCNetworkGenerationValue(); pending != 2 {
+		t.Fatalf("pending TC network generation = %d, want 2", pending)
+	}
+
+	outcome := inbound.updateTCInterfaces(context.Background())
+	if outcome.general != tcSharedRewriteRecoverable {
+		t.Fatalf("first retry outcome.general = %v, want recoverable", outcome.general)
+	}
+	if pending := inbound.pendingTCNetworkGenerationValue(); pending != 2 {
+		t.Fatalf("pending TC network generation after failed retry = %d, want 2", pending)
+	}
+
+	outcome = inbound.updateTCInterfaces(context.Background())
+	if outcome.general != tcSharedRewriteSettled {
+		t.Fatalf("second retry outcome.general = %v, want settled", outcome.general)
+	}
+	if pending := inbound.pendingTCNetworkGenerationValue(); pending != 0 {
+		t.Fatalf("pending TC network generation after success = %d, want 0", pending)
+	}
+	if !slices.Equal(tcRuntime.networkGenerations, []uint32{2, 2, 2}) {
+		t.Fatalf("TC network generation attempts = %v, want [2 2 2]", tcRuntime.networkGenerations)
+	}
+
+	outcome = inbound.updateTCInterfaces(context.Background())
+	if outcome.general != tcSharedRewriteSettled {
+		t.Fatalf("subsequent steady reconcile outcome.general = %v, want settled", outcome.general)
+	}
+	if len(tcRuntime.networkGenerations) != 3 {
+		t.Fatalf("settled reconcile re-sent TC network generation: %v", tcRuntime.networkGenerations)
+	}
+}
+
+func TestDiagnosticsAndInterfaceUpdatedConcurrent(t *testing.T) {
+	defaultMonitor := &testDefaultInterfaceMonitor{current: &control.Interface{Name: "wlan0", Index: 8}}
+	tcRuntime := &testTCRuntime{}
+	inbound := &Inbound{
+		logger:         logger.NOP(),
+		networkManager: &testInterfaceNetworkManager{defaultMonitor: defaultMonitor},
+	}
+	inbound.setTCDataPlane(tcRuntime)
+
+	const iterations = 64
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range iterations {
+			inbound.InterfaceUpdated(context.Background())
+		}
+	}()
+	var observed []uint64
+	go func() {
+		defer wg.Done()
+		for range iterations {
+			observed = append(observed, inbound.Diagnostics().TC.NetworkGeneration)
+		}
+	}()
+	wg.Wait()
+
+	for idx := 1; idx < len(observed); idx++ {
+		if observed[idx] < observed[idx-1] {
+			t.Fatalf("diagnostics network generation regressed: %v", observed)
+		}
+	}
+	if got := inbound.Diagnostics().TC.NetworkGeneration; got != iterations+1 {
+		t.Fatalf("final diagnostics network generation = %d, want %d", got, iterations+1)
+	}
+	if len(tcRuntime.networkGenerations) != iterations {
+		t.Fatalf("TC network generation updates = %d, want %d", len(tcRuntime.networkGenerations), iterations)
+	}
+	if tcRuntime.networkGenerations[0] != 2 || tcRuntime.networkGenerations[len(tcRuntime.networkGenerations)-1] != iterations+1 {
+		t.Fatalf("unexpected TC network generation bounds: first=%d last=%d", tcRuntime.networkGenerations[0], tcRuntime.networkGenerations[len(tcRuntime.networkGenerations)-1])
 	}
 }
 

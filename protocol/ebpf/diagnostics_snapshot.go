@@ -30,7 +30,7 @@ func (i *Inbound) runtimeSnapshotLocked() inboundRuntimeSnapshot {
 		cgroupBackend:     i.cgroupBackendInstance(),
 		tcDataPlane:       i.tcDataPlaneInstance(),
 		sharedRewrite:     i.sharedRewriteInstance(),
-		networkGeneration: i.networkGeneration,
+		networkGeneration: i.currentNetworkGeneration(),
 	}
 }
 

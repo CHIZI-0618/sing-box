@@ -10,11 +10,13 @@ import (
 )
 
 type testTCRuntime struct {
-	backend           *commonEBPF.TCBackend
-	networkInfo       commonEBPF.TCNetworkInfo
-	attachments       []commonEBPF.AttachmentInfo
-	networkGeneration uint32
-	closed            bool
+	backend              *commonEBPF.TCBackend
+	networkInfo          commonEBPF.TCNetworkInfo
+	attachments          []commonEBPF.AttachmentInfo
+	networkGeneration    uint32
+	networkGenerations   []uint32
+	setNetworkGeneration func(uint32) error
+	closed               bool
 }
 
 func (r *testTCRuntime) Backend() *commonEBPF.TCBackend { return r.backend }
@@ -39,6 +41,10 @@ func (r *testTCRuntime) AttachmentDiagnostics() []commonEBPF.AttachmentInfo {
 func (r *testTCRuntime) UpdateHostAddresses([]netip.Addr) error { return nil }
 func (r *testTCRuntime) SetNetworkGeneration(generation uint32) error {
 	r.networkGeneration = generation
+	r.networkGenerations = append(r.networkGenerations, generation)
+	if r.setNetworkGeneration != nil {
+		return r.setNetworkGeneration(generation)
+	}
 	if r.backend == nil {
 		return nil
 	}

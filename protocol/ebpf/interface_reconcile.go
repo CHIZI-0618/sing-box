@@ -85,15 +85,20 @@ func (i *Inbound) updateTCInterfaces(ctx context.Context) (outcome tcUpdateOutco
 	if ctx.Err() != nil {
 		return
 	}
-	networkGeneration := i.currentNetworkGeneration()
 	defer i.recordTCReconcile()
 	i.lifecycleAccess.Lock()
 	defer i.lifecycleAccess.Unlock()
 	if ctx.Err() != nil {
 		return
 	}
+	networkGeneration := i.currentNetworkGeneration()
 	i.sweepTCAssignments()
 	outcome.bypassRuleSet = i.retryBypassRuleSetIfNeededLocked()
+	if pending := i.pendingTCNetworkGenerationValue(); pending != 0 {
+		if !i.applyTCNetworkGenerationLocked(pending) {
+			outcome.general = tcSharedRewriteRecoverable
+		}
+	}
 	if err := i.networkManager.UpdateInterfaces(); err != nil {
 		i.interfaceWarnings.inventory.warn(i.logger, "update interfaces for TC eBPF: ", err)
 		outcome.general = tcSharedRewriteRecoverable
