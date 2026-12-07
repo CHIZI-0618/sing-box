@@ -25,6 +25,7 @@ on:
       - 'protocol/ebpf/**'
       - 'protocol/tailscale/system_binding.go'
       - 'route/network*.go'
+      - '!**.md'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
