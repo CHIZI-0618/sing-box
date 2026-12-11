@@ -22,6 +22,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const udpGROReceiveBufferSize = 65535
+
 type mmsghdr struct {
 	msgHdr unix.Msghdr
 	msgLen uint32
@@ -32,6 +34,7 @@ type oobPacketBatchReadWaiter struct {
 	gro              bool
 	readErr          error
 	readN            int
+	lastFullBatch    bool
 	oobSize          int
 	readFunc         func(fd uintptr) bool
 	returned         []*buf.Buffer
@@ -94,7 +97,7 @@ func (w *oobPacketBatchReadWaiter) InitializeReadWaiter(options N.ReadWaitOption
 			for index := range w.messages {
 				buffer := w.buffers[index]
 				if buffer == nil {
-					buffer = w.options.NewPacketBuffer()
+					buffer = w.newReadBuffer()
 					w.buffers[index] = buffer
 				}
 				w.names[index] = unix.RawSockaddrAny{}
@@ -174,8 +177,10 @@ func (w *oobPacketBatchReadWaiter) InitializeReadWaiter(options N.ReadWaitOption
 			w.truncated.Add(batchTruncated)
 			if rawN == len(w.messages) {
 				w.fullBatches.Add(1)
+				w.lastFullBatch = true
 			} else {
 				w.partialBatches.Add(1)
+				w.lastFullBatch = false
 			}
 			for {
 				previous := w.maxBatch.Load()
@@ -217,6 +222,10 @@ func (w *oobPacketBatchReadWaiter) WaitReadOOBPackets() (buffers []*buf.Buffer, 
 			return nil, nil, nil, E.Cause(w.readErr, "raw read")
 		}
 		if w.readN == 0 {
+			if w.lastFullBatch {
+				w.lastFullBatch = false
+				runtime.Gosched()
+			}
 			continue
 		}
 		break
@@ -228,9 +237,23 @@ func (w *oobPacketBatchReadWaiter) WaitReadOOBPackets() (buffers []*buf.Buffer, 
 	return
 }
 
+func (w *oobPacketBatchReadWaiter) newReadBuffer() *buf.Buffer {
+	if w.gro && w.options.MTU == 0 {
+		return w.options.NewBufferSize(udpGROReceiveBufferSize)
+	}
+	return w.options.NewPacketBuffer()
+}
+
 func (w *oobPacketBatchReadWaiter) appendDatagrams(buffer *buf.Buffer, oob []byte, source M.Socksaddr, segmentSize int) uint64 {
 	length := buffer.Len()
+	releaseGROBuffer := w.gro && w.options.MTU == 0
 	if segmentSize <= 0 || segmentSize >= length {
+		if releaseGROBuffer {
+			compact := w.options.NewBufferSize(length)
+			_, _ = compact.Write(buffer.Bytes())
+			buffer.Release()
+			buffer = compact
+		}
 		w.options.PostReturn(buffer)
 		w.returned = append(w.returned, buffer)
 		w.returnedOOBs = append(w.returnedOOBs, oob)
@@ -239,6 +262,19 @@ func (w *oobPacketBatchReadWaiter) appendDatagrams(buffer *buf.Buffer, oob []byt
 	}
 	segmentCount := uint64((length + segmentSize - 1) / segmentSize)
 	payload := buffer.Bytes()
+	if releaseGROBuffer {
+		defer buffer.Release()
+		for offset := 0; offset < length; offset += segmentSize {
+			end := min(offset+segmentSize, length)
+			segment := w.options.NewBufferSize(end - offset)
+			_, _ = segment.Write(payload[offset:end])
+			w.options.PostReturn(segment)
+			w.returned = append(w.returned, segment)
+			w.returnedOOBs = append(w.returnedOOBs, oob)
+			w.returnedSources = append(w.returnedSources, source)
+		}
+		return segmentCount
+	}
 	buffer.Truncate(segmentSize)
 	w.options.PostReturn(buffer)
 	w.returned = append(w.returned, buffer)

@@ -3,6 +3,7 @@
 package udpio
 
 import (
+	"bytes"
 	"encoding/binary"
 	"net"
 	"net/netip"
@@ -104,18 +105,84 @@ func TestOOBPacketBatchSplitsKernelUDPGRO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer buf.ReleaseMulti(buffers)
 	if len(buffers) != 3 {
+		buf.ReleaseMulti(buffers)
 		t.Fatalf("received %d datagrams, want 3", len(buffers))
 	}
 	for index, expected := range []string{"aaaa", "bbbb", "cc"} {
 		if payload := string(buffers[index].Bytes()); payload != expected {
+			buf.ReleaseMulti(buffers)
 			t.Fatalf("datagram %d = %q, want %q", index, payload, expected)
 		}
 	}
+	buf.ReleaseMulti(buffers)
 	diagnostics := reader.Diagnostics()
-	if diagnostics.GROPackets != 1 || diagnostics.GROSegments != 3 || diagnostics.Datagrams != 3 {
+	if diagnostics.GROPackets != 1 || diagnostics.GROSegments != 3 || diagnostics.Datagrams != 3 || diagnostics.Truncated != 0 {
 		t.Fatalf("unexpected UDP GRO diagnostics: %+v", diagnostics)
+	}
+
+	// Send 16 x 1200-byte segments (19,200 bytes > default 16 KiB / low-memory 8 KiB UDP buffer)
+	// and verify all 16 datagrams are delivered without MSG_TRUNC.
+	const (
+		largeSegments    = 16
+		largeSegmentSize = 1200
+	)
+	largePayload := make([]byte, largeSegments*largeSegmentSize)
+	for index := 0; index < largeSegments; index++ {
+		for offset := 0; offset < largeSegmentSize; offset++ {
+			largePayload[index*largeSegmentSize+offset] = byte((index*31 + offset) & 0xff)
+		}
+	}
+	binary.NativeEndian.PutUint16(control[unix.CmsgLen(0):], largeSegmentSize)
+	if _, _, err = sender.WriteMsgUDP(largePayload, control, receiver.LocalAddr().(*net.UDPAddr)); err != nil {
+		t.Fatalf("WriteMsgUDP large GRO payload: %v", err)
+	}
+
+	var received [][]byte
+	for len(received) < largeSegments {
+		batch, _, _, readErr := reader.WaitReadOOBPackets()
+		if readErr != nil {
+			t.Fatalf("WaitReadOOBPackets large GRO payload: %v", readErr)
+		}
+		for _, packet := range batch {
+			received = append(received, append([]byte(nil), packet.Bytes()...))
+		}
+		buf.ReleaseMulti(batch)
+	}
+	if len(received) != largeSegments {
+		t.Fatalf("received %d large datagrams, want %d", len(received), largeSegments)
+	}
+	for index := 0; index < largeSegments; index++ {
+		want := largePayload[index*largeSegmentSize : (index+1)*largeSegmentSize]
+		if !bytes.Equal(received[index], want) {
+			t.Fatalf("large datagram %d payload mismatch (len=%d, want %d)", index, len(received[index]), len(want))
+		}
+	}
+	diagnostics = reader.Diagnostics()
+	if diagnostics.Truncated != 0 || diagnostics.Datagrams != 3+largeSegments {
+		t.Fatalf("unexpected large UDP GRO diagnostics: %+v", diagnostics)
+	}
+
+	// Verify genuine truncation is still detected and counted when a smaller MTU is explicitly set.
+	reader.InitializeReadWaiter(N.ReadWaitOptions{BatchSize: 4, MTU: 64})
+	oversized := bytes.Repeat([]byte("x"), 200)
+	if _, err = sender.WriteToUDP(oversized, receiver.LocalAddr().(*net.UDPAddr)); err != nil {
+		t.Fatalf("WriteToUDP oversized: %v", err)
+	}
+	small := []byte("ok")
+	if _, err = sender.WriteToUDP(small, receiver.LocalAddr().(*net.UDPAddr)); err != nil {
+		t.Fatalf("WriteToUDP follow-up: %v", err)
+	}
+	batch, _, _, err := reader.WaitReadOOBPackets()
+	if err != nil {
+		t.Fatalf("WaitReadOOBPackets after truncation: %v", err)
+	}
+	defer buf.ReleaseMulti(batch)
+	if len(batch) != 1 || string(batch[0].Bytes()) != "ok" {
+		t.Fatalf("expected follow-up datagram 'ok' after truncation, got %d packets", len(batch))
+	}
+	if got := reader.Diagnostics().Truncated; got != 1 {
+		t.Fatalf("Truncated = %d, want 1", got)
 	}
 }
 
