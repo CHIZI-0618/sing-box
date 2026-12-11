@@ -404,7 +404,11 @@ type udpNATPacket struct {
 }
 
 func (p udpNATPacket) memoryCost() int64 {
-	return int64(p.buffer.RawCap()) + int64(unsafe.Sizeof(p)) + int64(unsafe.Sizeof(*p.buffer))
+	backingCap := p.buffer.Start() + cap(p.buffer.Bytes())
+	if rawCap := p.buffer.RawCap(); rawCap > backingCap {
+		backingCap = rawCap
+	}
+	return int64(backingCap) + int64(unsafe.Sizeof(p)) + int64(unsafe.Sizeof(*p.buffer))
 }
 
 func (c *udpNATConn) waitPacket() (udpNATPacket, error) {
