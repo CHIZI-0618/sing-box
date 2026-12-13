@@ -141,11 +141,16 @@ func (i *Inbound) newCgroupPacket(buffer *buf.Buffer, oob []byte, source M.Socks
 		if errors.Is(err, unix.ENOENT) {
 			original, err = backend.RecoverUDPOriginal(redirectDestination)
 		}
-		if errors.Is(err, unix.ENOENT) && backend.UDPCleanupMode() != "socket_release" {
+		if errors.Is(err, unix.ENOENT) && shouldRecoverConnectedUDPOriginal(backend.UDPCleanupMode(), backend.UDPStorageMode()) {
 			original, err = backend.RecoverConnectedUDPOriginal(redirectDestination)
 		}
 		if err != nil {
-			i.udpWarnings.originalDestination.warn(i.logger, "lookup cgroup eBPF UDP original destination: ", err)
+			// UDP mappings can disappear while a queued datagram is being
+			// delivered after socket close. ENOENT is the normal stale-state
+			// outcome; invalid FDs and other backend errors remain visible.
+			if !errors.Is(err, unix.ENOENT) {
+				i.udpWarnings.originalDestination.warn(i.logger, "lookup cgroup eBPF UDP original destination: ", err)
+			}
 			return false
 		}
 		key = udpSessionKey{
@@ -161,6 +166,10 @@ func (i *Inbound) newCgroupPacket(buffer *buf.Buffer, oob []byte, source M.Socks
 	}
 	i.udpNat.NewPacket(key, [][]byte{buffer.Bytes()}, source, M.SocksaddrFromNetIP(original.Destination), nil)
 	return false
+}
+
+func shouldRecoverConnectedUDPOriginal(cleanupMode, storageMode string) bool {
+	return cleanupMode != "socket_release" && storageMode != "socket_storage"
 }
 
 func (i *Inbound) NewPacketConnectionEx(
