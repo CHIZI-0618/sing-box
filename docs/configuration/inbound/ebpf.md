@@ -148,6 +148,16 @@ Absolute cgroup v2 subtree to intercept. Requires `local.data_plane: cgroup`.
 
 When empty, the visible cgroup v2 root and its descendants are used.
 
+#### local.netns_filter
+
+Restrict local cgroup interception to sockets in the same network namespace as
+the eBPF listeners. Disabled by default. Requires `local.data_plane: cgroup`.
+
+Enabling this option requires the `bpf_get_netns_cookie` helper for cgroup
+socket-address programs and `SO_NETNS_COOKIE` support (Linux 5.7 or a kernel
+with the corresponding backport). If either capability is unavailable, startup
+fails rather than applying the cgroup redirect without the namespace filter.
+
 #### local.dns_mode
 
 Behavior for destination port 53:
