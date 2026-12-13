@@ -196,6 +196,9 @@ func TestValidateScopedOptions(t *testing.T) {
 	if err := validateLocalOptions(false, option.EBPFLocalOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	if err := validateLocalOptions(false, option.EBPFLocalOptions{NetnsFilter: common.Ptr(false)}); err != nil {
+		t.Fatalf("disabled netns filter should be inert when local interception is disabled: %v", err)
+	}
 	for _, options := range []option.EBPFLocalOptions{
 		{IPv6: common.Ptr(false)},
 		{BypassPrivateAddress: common.Ptr(false)},
@@ -208,6 +211,7 @@ func TestValidateScopedOptions(t *testing.T) {
 		{ExcludePackage: []string{"com.example.exclude"}},
 		{BypassPort: []uint16{443}},
 		{BypassPortRange: []string{"8000:8080"}},
+		{NetnsFilter: common.Ptr(true)},
 	} {
 		if err := validateLocalOptions(false, options); err == nil {
 			t.Fatalf("expected local-only options to be rejected: %+v", options)
@@ -257,6 +261,9 @@ func TestNormalizeLocalDataPlane(t *testing.T) {
 		{name: "cgroup root", options: option.EBPFLocalOptions{DataPlane: "cgroup"}, dataPlane: localDataPlaneCgroup},
 		{name: "explicit cgroup", options: option.EBPFLocalOptions{DataPlane: "cgroup", CgroupPath: "/sys/fs/cgroup/sing-box"}, dataPlane: localDataPlaneCgroup, cgroupPath: "/sys/fs/cgroup/sing-box"},
 		{name: "implicit cgroup path", options: option.EBPFLocalOptions{CgroupPath: "/sys/fs/cgroup/sing-box"}, dataPlane: localDataPlaneCgroup, cgroupPath: "/sys/fs/cgroup/sing-box"},
+		{name: "disabled netns filter", options: option.EBPFLocalOptions{NetnsFilter: common.Ptr(false)}, dataPlane: localDataPlaneCgroup},
+		{name: "disabled netns filter with socket assignment", options: option.EBPFLocalOptions{DataPlane: localDataPlaneSocketAssign, NetnsFilter: common.Ptr(false)}, dataPlane: localDataPlaneSocketAssign},
+		{name: "enabled netns filter", options: option.EBPFLocalOptions{NetnsFilter: common.Ptr(true)}, dataPlane: localDataPlaneCgroup},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			dataPlane, path, err := normalizeLocalDataPlane(testCase.options)
@@ -272,6 +279,7 @@ func TestNormalizeLocalDataPlane(t *testing.T) {
 		{DataPlane: "invalid"},
 		{DataPlane: "tc", CgroupPath: "/sys/fs/cgroup/sing-box"},
 		{DataPlane: "cgroup", CgroupPath: "relative"},
+		{DataPlane: localDataPlaneSocketAssign, NetnsFilter: common.Ptr(true)},
 	} {
 		if _, _, err := normalizeLocalDataPlane(options); err == nil {
 			t.Fatalf("expected invalid local data plane options to fail: %+v", options)

@@ -18,8 +18,9 @@ func (i *Inbound) prepareCgroupBackend() error {
 	if runtime.GOOS == "android" {
 		mapCapacity = commonEBPF.CompactCgroupMapCapacity()
 	}
-	backend, err := commonEBPF.PrepareCgroup(commonEBPF.CgroupConfig{
+	backendConfig := commonEBPF.CgroupConfig{
 		Path:         i.dataPlanes.cgroupPath,
+		FilterNetns:  i.filterNetns,
 		EnableTCP:    i.enableTCP,
 		EnableUDP:    i.enableUDP,
 		EnableIPv6:   i.cgroupIPv6Enabled(),
@@ -29,7 +30,15 @@ func (i *Inbound) prepareCgroupBackend() error {
 		UDPTimeout:   i.udpTimeout,
 		Policy:       i.compiledPolicy,
 		SelfBypass:   i.selfBypass,
-	})
+	}
+	if i.filterNetns {
+		cookie, err := i.listeners.networkNamespaceCookie()
+		if err != nil {
+			return E.Cause(err, "initialize cgroup network namespace filter")
+		}
+		backendConfig.NetnsCookie = cookie
+	}
+	backend, err := commonEBPF.PrepareCgroup(backendConfig)
 	if err != nil {
 		return err
 	}

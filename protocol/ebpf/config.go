@@ -120,6 +120,9 @@ func normalizeLocalDataPlane(options option.EBPFLocalOptions) (string, string, e
 	if dataPlane != localDataPlaneSocketAssign && dataPlane != localDataPlaneCgroup {
 		return "", "", E.New("unknown local.data_plane: ", dataPlane)
 	}
+	if options.NetnsFilter != nil && *options.NetnsFilter && dataPlane != localDataPlaneCgroup {
+		return "", "", E.New("local.netns_filter requires local.data_plane=cgroup")
+	}
 	if dataPlane != localDataPlaneCgroup && options.CgroupPath != "" {
 		return "", "", E.New("local.cgroup_path requires local.data_plane=cgroup")
 	}
@@ -141,6 +144,9 @@ func validateLocalOptions(enabled bool, options option.EBPFLocalOptions) error {
 	}
 	if options.CgroupPath != "" {
 		return E.New("local.cgroup_path requires local interception")
+	}
+	if options.NetnsFilter != nil && *options.NetnsFilter {
+		return E.New("local.netns_filter requires local interception")
 	}
 	if options.DNSMode != "" {
 		return E.New("local.dns_mode requires local interception")

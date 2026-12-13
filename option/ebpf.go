@@ -31,6 +31,7 @@ type EBPFLocalOptions struct {
 	DNSMode              string                           `json:"dns_mode,omitempty" enum:"hijack,respect_policy,off"`
 	DataPlane            string                           `json:"data_plane,omitempty" enum:"cgroup,socket_assign"`
 	CgroupPath           string                           `json:"cgroup_path,omitempty"`
+	NetnsFilter          *bool                            `json:"netns_filter,omitempty"`
 	IPv6                 *bool                            `json:"ipv6,omitempty"`
 	BypassPrivateAddress *bool                            `json:"bypass_private_address,omitempty"`
 	BypassRuleSet        badoption.Listable[string]       `json:"bypass_rule_set,omitempty" reference:"rule_set"`
