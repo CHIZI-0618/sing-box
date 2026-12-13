@@ -29,6 +29,7 @@ func (i *Inbound) prepareCgroupBackend() error {
 		MapCapacity:  mapCapacity,
 		UDPTimeout:   i.udpTimeout,
 		Policy:       i.compiledPolicy,
+		BypassMarks:  i.bypassMarks,
 		SelfBypass:   i.selfBypass,
 	}
 	if i.filterNetns {

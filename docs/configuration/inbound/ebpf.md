@@ -26,8 +26,10 @@ traffic. It does not use [Listen Fields](/configuration/shared/listen/).
     "enabled": true,
     "data_plane": "cgroup",
     "cgroup_path": "",
+    "netns_filter": false,
     "dns_mode": "respect_policy",
     "ipv6": true,
+    "bypass_mark": [],
     "bypass_private_address": true,
     "bypass_exclude": [],
     "bypass_rule_set": [],
@@ -150,13 +152,15 @@ When empty, the visible cgroup v2 root and its descendants are used.
 
 #### local.netns_filter
 
-Restrict local cgroup interception to sockets in the same network namespace as
-the eBPF listeners. Disabled by default. Requires `local.data_plane: cgroup`.
+Restrict local interception to sockets in the same network namespace as the
+inbound's regular listeners. Disabled by default. Supported with `cgroup` and
+`socket_assign`; the private TC delivery namespace is not used for comparison.
 
-Enabling this option requires the `bpf_get_netns_cookie` helper for cgroup
-socket-address programs and `SO_NETNS_COOKIE` support (Linux 5.7 or a kernel
-with the corresponding backport). If either capability is unavailable, startup
-fails rather than applying the cgroup redirect without the namespace filter.
+Enabling this option requires `bpf_get_netns_cookie` for the selected hook
+(`cgroup` socket-address or TC classifier) and `SO_NETNS_COOKIE` support (Linux
+5.7 or a kernel with the corresponding backport). If either capability is
+unavailable, startup fails rather than applying interception without the
+namespace filter.
 
 #### local.dns_mode
 
@@ -239,6 +243,19 @@ precedence; a conflicting port-53 bypass produces a warning.
 #### local.bypass_port_range
 
 Destination port ranges to bypass, in inclusive `start:end` form.
+
+#### local.bypass_mark
+
+Bypass local flows whose packet mark matches `(mark & mask) == mark`. Specify a
+list of objects with 32-bit `mark` and non-zero `mask` values; hexadecimal
+strings are accepted. This policy runs before the regular local interception
+policy and applies to both `cgroup` (`SO_MARK`) and `socket_assign` (TC skb
+mark). It does not apply to shared/forwarded traffic. Use a mask to avoid
+colliding with unrelated routing or firewall mark bits; mark allocation remains
+the operator's responsibility. The cgroup path requires `bpf_getsockopt` for
+socket-address programs (Linux 5.8 or a kernel with the corresponding backport);
+if unavailable, startup fails only when this option is configured. TC reads the
+existing skb mark and adds no helper requirement.
 
 #### shared
 

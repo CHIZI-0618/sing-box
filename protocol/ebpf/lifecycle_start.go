@@ -291,6 +291,8 @@ func (i *Inbound) startTCDataPlane(
 		EnableTCP:         i.enableTCP,
 		EnableUDP:         i.enableUDP,
 		Policy:            i.compiledPolicy,
+		BypassMarks:       i.bypassMarks,
+		FilterNetns:       i.filterNetns,
 		SelfBypass:        i.selfBypass,
 		TrackProcess:      i.processTracker != nil,
 		ICMPEchoReply:     i.fakeIPICMPReply,

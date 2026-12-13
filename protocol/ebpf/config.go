@@ -120,9 +120,6 @@ func normalizeLocalDataPlane(options option.EBPFLocalOptions) (string, string, e
 	if dataPlane != localDataPlaneSocketAssign && dataPlane != localDataPlaneCgroup {
 		return "", "", E.New("unknown local.data_plane: ", dataPlane)
 	}
-	if options.NetnsFilter != nil && *options.NetnsFilter && dataPlane != localDataPlaneCgroup {
-		return "", "", E.New("local.netns_filter requires local.data_plane=cgroup")
-	}
 	if dataPlane != localDataPlaneCgroup && options.CgroupPath != "" {
 		return "", "", E.New("local.cgroup_path requires local.data_plane=cgroup")
 	}
@@ -148,6 +145,9 @@ func validateLocalOptions(enabled bool, options option.EBPFLocalOptions) error {
 	if options.NetnsFilter != nil && *options.NetnsFilter {
 		return E.New("local.netns_filter requires local interception")
 	}
+	if len(options.BypassMark) > 0 {
+		return E.New("local.bypass_mark requires local interception")
+	}
 	if options.DNSMode != "" {
 		return E.New("local.dns_mode requires local interception")
 	}
@@ -164,6 +164,7 @@ func validateLocalOptions(enabled bool, options option.EBPFLocalOptions) error {
 		len(options.ExcludeUID) > 0 || len(options.ExcludeUIDRange) > 0 ||
 		len(options.IncludeAndroidUser) > 0 || len(options.IncludePackage) > 0 ||
 		len(options.ExcludePackage) > 0 || len(options.BypassPort) > 0 || len(options.BypassPortRange) > 0 ||
+		len(options.BypassMark) > 0 ||
 		len(options.BypassRuleSet) > 0 {
 		return E.New("local options require local interception")
 	}
@@ -423,6 +424,32 @@ func normalizeSharedOptions(options option.EBPFSharedOptions) (option.EBPFShared
 		return option.EBPFSharedOptions{}, err
 	}
 	return options, nil
+}
+
+func normalizeBypassMarks(rules []option.EBPFMarkMatch) ([]commonEBPF.MarkMatch, error) {
+	if len(rules) == 0 {
+		return nil, nil
+	}
+	result := make([]commonEBPF.MarkMatch, 0, len(rules))
+	seen := make(map[commonEBPF.MarkMatch]struct{}, len(rules))
+	for _, rule := range rules {
+		match := commonEBPF.MarkMatch{Mark: uint32(rule.Mark), Mask: uint32(rule.Mask)}
+		if match.Mask == 0 {
+			return nil, E.New("invalid local.bypass_mark: mask must be non-zero")
+		}
+		if match.Mark&^match.Mask != 0 {
+			return nil, E.New("invalid local.bypass_mark: mark has bits outside mask")
+		}
+		if _, exists := seen[match]; exists {
+			continue
+		}
+		seen[match] = struct{}{}
+		result = append(result, match)
+	}
+	if len(result) > commonEBPF.MaxBypassMarks {
+		return nil, E.New("local.bypass_mark exceeds maximum entries: ", len(result), " > ", commonEBPF.MaxBypassMarks)
+	}
+	return result, nil
 }
 
 func normalizeCIDRs(name string, prefixes []netip.Prefix) (badoption.Listable[netip.Prefix], error) {

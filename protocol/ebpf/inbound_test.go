@@ -4,6 +4,7 @@ package ebpf
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/netip"
@@ -211,6 +212,7 @@ func TestValidateScopedOptions(t *testing.T) {
 		{ExcludePackage: []string{"com.example.exclude"}},
 		{BypassPort: []uint16{443}},
 		{BypassPortRange: []string{"8000:8080"}},
+		{BypassMark: []option.EBPFMarkMatch{{Mark: 0x40000000, Mask: 0xf0000000}}},
 		{NetnsFilter: common.Ptr(true)},
 	} {
 		if err := validateLocalOptions(false, options); err == nil {
@@ -249,6 +251,43 @@ func TestValidatePortPolicyCapacity(t *testing.T) {
 	}
 }
 
+func TestNormalizeBypassMarks(t *testing.T) {
+	rules, err := normalizeBypassMarks([]option.EBPFMarkMatch{
+		{Mark: 0x40000000, Mask: 0xf0000000},
+		{Mark: 0x00000042, Mask: 0xffffffff},
+		{Mark: 0x40000000, Mask: 0xf0000000},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rules) != 2 || rules[0] != (commonEBPF.MarkMatch{Mark: 0x40000000, Mask: 0xf0000000}) ||
+		rules[1] != (commonEBPF.MarkMatch{Mark: 0x42, Mask: 0xffffffff}) {
+		t.Fatalf("unexpected normalized bypass marks: %+v", rules)
+	}
+	for _, rule := range []option.EBPFMarkMatch{
+		{Mark: 1},
+		{Mark: 0x10, Mask: 0x0f},
+	} {
+		if _, err = normalizeBypassMarks([]option.EBPFMarkMatch{rule}); err == nil {
+			t.Fatalf("expected invalid bypass mark to fail: %+v", rule)
+		}
+	}
+	tooMany := make([]option.EBPFMarkMatch, commonEBPF.MaxBypassMarks+1)
+	for index := range tooMany {
+		tooMany[index] = option.EBPFMarkMatch{Mark: option.FwMark(index), Mask: 0xffffffff}
+	}
+	if _, err = normalizeBypassMarks(tooMany); err == nil {
+		t.Fatal("expected excessive bypass mark list to fail")
+	}
+	var options option.EBPFLocalOptions
+	if err = json.Unmarshal([]byte(`{"bypass_mark":[{"mark":"0x40000000","mask":"0xf0000000"}]}`), &options); err != nil {
+		t.Fatalf("decode hex bypass mark: %v", err)
+	}
+	if len(options.BypassMark) != 1 || options.BypassMark[0].Mark != 0x40000000 || options.BypassMark[0].Mask != 0xf0000000 {
+		t.Fatalf("unexpected decoded bypass mark: %+v", options.BypassMark)
+	}
+}
+
 func TestNormalizeLocalDataPlane(t *testing.T) {
 	for _, testCase := range []struct {
 		name       string
@@ -264,6 +303,7 @@ func TestNormalizeLocalDataPlane(t *testing.T) {
 		{name: "disabled netns filter", options: option.EBPFLocalOptions{NetnsFilter: common.Ptr(false)}, dataPlane: localDataPlaneCgroup},
 		{name: "disabled netns filter with socket assignment", options: option.EBPFLocalOptions{DataPlane: localDataPlaneSocketAssign, NetnsFilter: common.Ptr(false)}, dataPlane: localDataPlaneSocketAssign},
 		{name: "enabled netns filter", options: option.EBPFLocalOptions{NetnsFilter: common.Ptr(true)}, dataPlane: localDataPlaneCgroup},
+		{name: "enabled netns filter with socket assignment", options: option.EBPFLocalOptions{DataPlane: localDataPlaneSocketAssign, NetnsFilter: common.Ptr(true)}, dataPlane: localDataPlaneSocketAssign},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			dataPlane, path, err := normalizeLocalDataPlane(testCase.options)
@@ -279,7 +319,6 @@ func TestNormalizeLocalDataPlane(t *testing.T) {
 		{DataPlane: "invalid"},
 		{DataPlane: "tc", CgroupPath: "/sys/fs/cgroup/sing-box"},
 		{DataPlane: "cgroup", CgroupPath: "relative"},
-		{DataPlane: localDataPlaneSocketAssign, NetnsFilter: common.Ptr(true)},
 	} {
 		if _, _, err := normalizeLocalDataPlane(options); err == nil {
 			t.Fatalf("expected invalid local data plane options to fail: %+v", options)
