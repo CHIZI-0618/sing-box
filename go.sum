@@ -16,6 +16,8 @@ github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.5.0.20261213184033-41d04a066aab h1:0
 github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.5.0.20261213184033-41d04a066aab/go.mod h1:l/FQfpupExa7nKbEwhdjDyYXqpNliU7zW19WnZEmz6M=
 github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.5.0.20261213184700-3b4ea4e8d118 h1:uIlnw7hFiHTYrg33caDaRFwCWz1p+ScQZXhFkbt69mQ=
 github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.5.0.20261213184700-3b4ea4e8d118/go.mod h1:l/FQfpupExa7nKbEwhdjDyYXqpNliU7zW19WnZEmz6M=
+github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.5.0.20261214174535-8c42f4723022 h1:p3IVxI9zjRKBUK9E8z7DVMFnYGtD5MgpMIjY6+AhCvs=
+github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.5.0.20261214174535-8c42f4723022/go.mod h1:l/FQfpupExa7nKbEwhdjDyYXqpNliU7zW19WnZEmz6M=
 github.com/RyuaNerin/go-krypto v1.3.0 h1:smavTzSMAx8iuVlGb4pEwl9MD2qicqMzuXR2QWp2/Pg=
 github.com/RyuaNerin/go-krypto v1.3.0/go.mod h1:9R9TU936laAIqAmjcHo/LsaXYOZlymudOAxjaBf62UM=
 github.com/RyuaNerin/testingutil v0.1.0 h1:IYT6JL57RV3U2ml3dLHZsVtPOP6yNK7WUVdzzlpNrss=

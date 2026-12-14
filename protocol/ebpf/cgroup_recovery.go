@@ -17,7 +17,10 @@ func (i *Inbound) startCgroupRecoveryScheduler(backend *commonEBPF.CgroupBackend
 	}
 	scheduler := ebpfRuntime.NewUDPRecoveryScheduler(
 		backend,
-		ebpfRuntime.UDPRecoverySchedule{MaxIdle: cgroupRecoveryMaxIdle},
+		ebpfRuntime.UDPRecoverySchedule{
+			MaxIdle:                    cgroupRecoveryMaxIdle,
+			EnableDestroyNotifications: true,
+		},
 		ebpfRuntime.UDPRecoveryHooks{
 			Debug: func(operation string, err error) {
 				i.logger.Debug(operation, ": ", err)
