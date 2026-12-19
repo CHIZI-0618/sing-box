@@ -4,6 +4,8 @@ package ebpf
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -691,6 +693,58 @@ func TestUDPNATSocketReleaseDoesNotCloseTCConnection(t *testing.T) {
 	case <-natConn.doneChan:
 		t.Fatal("cgroup socket-release event closed a local TC UDP session")
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestUDPNATReadPacketEmptyDatagram(t *testing.T) {
+	connections := make(chan udpNATTestConnection, 1)
+	service := newUDPNATService(
+		&udpNATTestHandler{connections: connections},
+		func(key udpSessionKey, _ M.Socksaddr, _ M.Socksaddr, _ any) (bool, context.Context, N.PacketWriter, N.CloseHandlerFunc) {
+			return true, context.WithValue(context.Background(), udpNATContextKey{}, key), udpNATTestWriter{}, nil
+		},
+		time.Hour,
+	)
+	t.Cleanup(func() { _ = service.Close() })
+
+	source := M.ParseSocksaddr("192.0.2.10:53000")
+	destination := M.ParseSocksaddr("1.1.1.1:53")
+	key := udpSessionKey{Source: source.AddrPort(), Scope: udpSessionScopeLocalTC, SocketCookie: 45}
+	service.NewPacket(key, [][]byte{{}}, source, destination, nil)
+	conn := receiveUDPNATTestConnection(t, connections).conn
+
+	buffer := buf.NewSize(32)
+	defer buffer.Release()
+	buffer.Resize(8, 0)
+	readDest, err := conn.ReadPacket(buffer)
+	if err != nil {
+		t.Fatalf("ReadPacket empty datagram returned error: %v", err)
+	}
+	if readDest != destination {
+		t.Fatalf("ReadPacket empty datagram destination = %v, want %v", readDest, destination)
+	}
+	if buffer.Len() != 0 {
+		t.Fatalf("ReadPacket empty datagram len = %d, want 0", buffer.Len())
+	}
+	if buffer.Start() != 8 {
+		t.Fatalf("ReadPacket empty datagram headroom start = %d, want 8", buffer.Start())
+	}
+
+	service.NewPacket(key, [][]byte{{}}, source, destination, nil)
+	fullBuffer := buf.With(make([]byte, 4))
+	fullBuffer.Resize(0, 4)
+	if _, err := conn.ReadPacket(fullBuffer); !errors.Is(err, io.ErrShortBuffer) {
+		t.Fatalf("ReadPacket into full buffer error = %v, want io.ErrShortBuffer", err)
+	}
+
+	service.NewPacket(key, [][]byte{[]byte("ping")}, source, destination, nil)
+	buffer.Resize(8, 0)
+	readDest, err = conn.ReadPacket(buffer)
+	if err != nil {
+		t.Fatalf("ReadPacket follow-up datagram returned error: %v", err)
+	}
+	if readDest != destination || string(buffer.Bytes()) != "ping" {
+		t.Fatalf("ReadPacket follow-up = (%v, %q), want (%v, %q)", readDest, string(buffer.Bytes()), destination, "ping")
 	}
 }
 

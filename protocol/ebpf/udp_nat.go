@@ -608,7 +608,11 @@ func (c *udpNATConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
 		return M.Socksaddr{}, err
 	}
 	defer packet.buffer.Release()
-	_, err = buffer.ReadOnceFrom(packet.buffer)
+	if buffer.IsFull() {
+		err = io.ErrShortBuffer
+	} else if packet.buffer != nil {
+		_, err = buffer.Write(packet.buffer.Bytes())
+	}
 	return packet.destination, err
 }
 
