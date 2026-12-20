@@ -562,7 +562,7 @@ func (i *Inbound) waitingAttachmentDiagnostics(attachments []EBPFAttachmentDiagn
 		add("local", defaultInterface)
 	}
 	if i.dataPlanes.sharedEnabled() && !attachmentHasRole(attachments, "shared") {
-		configured := activeSharedInterfaces(i.sharedOptions.Interface, i.monitoredDefaultInterfaceName(), i.sharedOptions.DefaultInterface)
+		configured := activeSharedInterfaces(i.sharedOptions.Interface, i.monitoredDefaultInterfaceName(), i.sharedOptions.AllowDefaultUpstreamInterface)
 		if len(configured) == 0 {
 			add("shared", "configured interface")
 		} else {

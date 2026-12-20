@@ -140,16 +140,16 @@ func (s *sharedRewrite) sharedRewriteReady(attachments []string) {
 	}
 	s.startFlowJanitor()
 	s.inbound.logger.Debug("eBPF ", ebpfStructuredEvent("shared_active", map[string]any{
-		"attachments":            attachments,
-		"default_interface":      s.inbound.sharedOptions.DefaultInterface,
-		"listener_port":          s.listeners.selectedPort(),
-		"dns_mode":               s.inbound.sharedDNSMode,
-		"ipv6":                   s.inbound.sharedRewriteIPv6Enabled(),
-		"bypass_private_address": s.inbound.sharedBypassPrivate,
-		"source_cidr_include":    len(s.inbound.sharedOptions.IncludeSourceCIDR),
-		"source_cidr_exclude":    len(s.inbound.sharedOptions.ExcludeSourceCIDR),
-		"source_mac_include":     len(s.inbound.sharedIncludeMAC),
-		"source_mac_exclude":     len(s.inbound.sharedExcludeMAC),
+		"attachments":                      attachments,
+		"allow_default_upstream_interface": s.inbound.sharedOptions.AllowDefaultUpstreamInterface,
+		"listener_port":                    s.listeners.selectedPort(),
+		"dns_mode":                         s.inbound.sharedDNSMode,
+		"ipv6":                             s.inbound.sharedRewriteIPv6Enabled(),
+		"bypass_private_address":           s.inbound.sharedBypassPrivate,
+		"source_cidr_include":              len(s.inbound.sharedOptions.IncludeSourceCIDR),
+		"source_cidr_exclude":              len(s.inbound.sharedOptions.ExcludeSourceCIDR),
+		"source_mac_include":               len(s.inbound.sharedIncludeMAC),
+		"source_mac_exclude":               len(s.inbound.sharedExcludeMAC),
 	}))
 }
 

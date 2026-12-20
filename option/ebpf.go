@@ -55,21 +55,21 @@ type EBPFMarkMatch struct {
 }
 
 type EBPFSharedOptions struct {
-	Enabled              *bool                            `json:"enabled,omitempty"`
-	DefaultInterface     bool                             `json:"default_interface,omitempty"`
-	DataPlane            string                           `json:"data_plane,omitempty" enum:"socket_assign,packet_rewrite"`
-	DNSMode              string                           `json:"dns_mode,omitempty" enum:"hijack,respect_policy,off"`
-	Interface            badoption.Listable[string]       `json:"interface,omitempty"`
-	IPv6                 *bool                            `json:"ipv6,omitempty"`
-	BypassPrivateAddress *bool                            `json:"bypass_private_address,omitempty"`
-	BypassRuleSet        badoption.Listable[string]       `json:"bypass_rule_set,omitempty" reference:"rule_set"`
-	BypassExclude        badoption.Listable[netip.Prefix] `json:"bypass_exclude,omitempty"`
-	IncludeSourceCIDR    badoption.Listable[netip.Prefix] `json:"include_source_cidr,omitempty"`
-	ExcludeSourceCIDR    badoption.Listable[netip.Prefix] `json:"exclude_source_cidr,omitempty"`
-	IncludeMACAddress    badoption.Listable[string]       `json:"include_mac_address,omitempty"`
-	ExcludeMACAddress    badoption.Listable[string]       `json:"exclude_mac_address,omitempty"`
-	BypassPort           badoption.Listable[uint16]       `json:"bypass_port,omitempty"`
-	BypassPortRange      badoption.Listable[string]       `json:"bypass_port_range,omitempty"`
+	Enabled                       *bool                            `json:"enabled,omitempty"`
+	AllowDefaultUpstreamInterface bool                             `json:"allow_default_upstream_interface,omitempty"`
+	DataPlane                     string                           `json:"data_plane,omitempty" enum:"socket_assign,packet_rewrite"`
+	DNSMode                       string                           `json:"dns_mode,omitempty" enum:"hijack,respect_policy,off"`
+	Interface                     badoption.Listable[string]       `json:"interface,omitempty"`
+	IPv6                          *bool                            `json:"ipv6,omitempty"`
+	BypassPrivateAddress          *bool                            `json:"bypass_private_address,omitempty"`
+	BypassRuleSet                 badoption.Listable[string]       `json:"bypass_rule_set,omitempty" reference:"rule_set"`
+	BypassExclude                 badoption.Listable[netip.Prefix] `json:"bypass_exclude,omitempty"`
+	IncludeSourceCIDR             badoption.Listable[netip.Prefix] `json:"include_source_cidr,omitempty"`
+	ExcludeSourceCIDR             badoption.Listable[netip.Prefix] `json:"exclude_source_cidr,omitempty"`
+	IncludeMACAddress             badoption.Listable[string]       `json:"include_mac_address,omitempty"`
+	ExcludeMACAddress             badoption.Listable[string]       `json:"exclude_mac_address,omitempty"`
+	BypassPort                    badoption.Listable[uint16]       `json:"bypass_port,omitempty"`
+	BypassPortRange               badoption.Listable[string]       `json:"bypass_port_range,omitempty"`
 }
 
 // EffectiveEnablement returns the local and shared paths selected by the

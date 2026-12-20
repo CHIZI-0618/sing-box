@@ -31,8 +31,8 @@ func availableLocalTCInterface(enabled bool, interfaceName string) (string, erro
 	return kernelRuntime.AvailableLocalTCInterface(enabled, interfaceName)
 }
 
-func activeSharedInterfaces(configured []string, defaultInterface string, includeDefaultInterface bool) []string {
-	if includeDefaultInterface {
+func activeSharedInterfaces(configured []string, defaultInterface string, allowDefaultUpstreamInterface bool) []string {
+	if allowDefaultUpstreamInterface {
 		return slices.Clone(configured)
 	}
 	return slices.DeleteFunc(slices.Clone(configured), func(interfaceName string) bool {

@@ -88,7 +88,7 @@ func (i *Inbound) startInbound() error {
 	if localSocketAssignEnabled {
 		localInterface = defaultInterface
 	}
-	sharedInterfaces := activeSharedInterfaces(i.sharedOptions.Interface, defaultInterface, i.sharedOptions.DefaultInterface)
+	sharedInterfaces := activeSharedInterfaces(i.sharedOptions.Interface, defaultInterface, i.sharedOptions.AllowDefaultUpstreamInterface)
 	tcSharedInterfaces := []string(nil)
 	if sharedSocketAssignEnabled {
 		tcSharedInterfaces = sharedInterfaces
@@ -181,7 +181,7 @@ func (i *Inbound) startInbound() error {
 		tcFields["self_bypass_reclaim"] = selfBypass.ReclaimBackend
 	}
 	if i.dataPlanes.sharedEnabled() {
-		tcFields["shared_default_interface"] = i.sharedOptions.DefaultInterface
+		tcFields["shared_allow_default_upstream_interface"] = i.sharedOptions.AllowDefaultUpstreamInterface
 	}
 	if defaultInterface != "" {
 		tcFields["default_interface"] = defaultInterface
