@@ -82,6 +82,60 @@ func TestTCPacketWriterBatchesByReplySource(t *testing.T) {
 	}
 }
 
+func TestTCPacketWriterDropsOnlyRejectedReplies(t *testing.T) {
+	receiver, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receiver.Close()
+	if err = receiver.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	client := receiver.LocalAddr().(*net.UDPAddr).AddrPort()
+	source := reserveUDPSource(t)
+	key := udpSessionKey{Source: client, Scope: udpSessionScopeLocalTC}
+	inbound := &Inbound{}
+	inbound.udpClientTable.setDirectBinding(key, source, nil, 0)
+	state, loaded := inbound.udpClientTable.load(key)
+	if !loaded {
+		t.Fatal("UDP client state is missing")
+	}
+	writer := &tcPacketWriter{
+		inbound:     inbound,
+		key:         key,
+		clientState: state,
+		newReplySocket: func(source netip.AddrPort) (*net.UDPConn, func(), error) {
+			socket, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(source))
+			return socket, nil, err
+		},
+	}
+	defer inbound.udpReplySockets.close()
+	unreachable := M.SocksaddrFromNetIP(netip.MustParseAddrPort("[2001:db8::1]:443"))
+	err = writer.WritePacketBatch([]*buf.Buffer{
+		buf.As([]byte("kept-a")).ToOwned(),
+		buf.As([]byte("rejected")).ToOwned(),
+		buf.As([]byte("kept-b")).ToOwned(),
+	}, []M.Socksaddr{
+		M.SocksaddrFromNetIP(source), unreachable, M.SocksaddrFromNetIP(source),
+	})
+	var drops udpWriteDrops
+	if fatal := collectUDPWriteDrops(err, &drops); fatal != nil || drops.rejected != 1 {
+		t.Fatalf("batch result %v: fatal %v, rejected %d", err, fatal, drops.rejected)
+	}
+	packet := make([]byte, 64)
+	received := make(map[string]bool)
+	for range 2 {
+		n, _, readErr := receiver.ReadFromUDPAddrPort(packet)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		received[string(packet[:n])] = true
+	}
+	if !received["kept-a"] || !received["kept-b"] {
+		t.Fatalf("deliverable replies were lost: %v", received)
+	}
+}
+
 func TestSelfBypassSocketRegistrationContract(t *testing.T) {
 	tracker, err := commonEBPF.NewSelfBypassWithCapacity(1)
 	if err != nil {

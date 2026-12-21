@@ -79,6 +79,7 @@ func addUDPNATDiagnostics(d *UDPNATDiagnostics, other UDPNATDiagnostics) {
 	d.WritePackets += other.WritePackets
 	d.SendBusyDrops += other.SendBusyDrops
 	d.SendTooLargeDrops += other.SendTooLargeDrops
+	d.ReplyRejectedDrops += other.ReplyRejectedDrops
 	d.SocketReleaseEvents += other.SocketReleaseEvents
 	d.SocketReleaseMatched += other.SocketReleaseMatched
 	d.PendingReleaseCapacityRejected += other.PendingReleaseCapacityRejected

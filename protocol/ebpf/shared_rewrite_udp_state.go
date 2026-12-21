@@ -29,8 +29,8 @@ type sharedUDPClientState struct {
 	connected            bool
 	connectedDestination netip.AddrPort
 	sourceMAC            net.HardwareAddr
-	bindings             map[netip.AddrPort]sharedUDPRedirectBinding
-	originals            map[netip.Addr]sharedUDPOriginalDestination
+	bindings             inlineMap[netip.AddrPort, sharedUDPRedirectBinding]
+	originals            inlineMap[netip.Addr, sharedUDPOriginalDestination]
 	replyAliasCount      uint16
 	natOwned             bool
 }
@@ -80,10 +80,7 @@ func (t *sharedUDPClientTable) loadOrCreate(key udpSessionKey) *sharedUDPClientS
 }
 
 func newSharedUDPClientState() *sharedUDPClientState {
-	return &sharedUDPClientState{
-		bindings:  make(map[netip.AddrPort]sharedUDPRedirectBinding),
-		originals: make(map[netip.Addr]sharedUDPOriginalDestination),
-	}
+	return new(sharedUDPClientState)
 }
 
 // claimNATState starts a fresh generation when the same kernel-flow key is
@@ -111,8 +108,8 @@ func (t *sharedUDPClientTable) claimNATState(key udpSessionKey) *sharedUDPClient
 			replyAliasCount:      state.replyAliasCount,
 		}
 		newState.connectedBinding.Store(state.connectedBinding.Load())
-		state.bindings = make(map[netip.AddrPort]sharedUDPRedirectBinding)
-		state.originals = make(map[netip.Addr]sharedUDPOriginalDestination)
+		state.bindings.clear()
+		state.originals.clear()
 		state.replyAliasCount = 0
 		state.connectedBinding.Store(nil)
 		state.access.Unlock()
@@ -149,12 +146,12 @@ func (t *sharedUDPClientTable) cachedPacketState(
 		return udpSessionKey{}, sharedUDPOriginalDestination{}, false, false
 	}
 	clientState.access.RLock()
-	original, loaded := clientState.originals[redirectAddress]
+	original, loaded := clientState.originals.get(redirectAddress)
 	if !loaded {
 		clientState.access.RUnlock()
 		return udpSessionKey{}, sharedUDPOriginalDestination{}, false, false
 	}
-	binding, bindingLoaded := clientState.bindings[original.original.Destination]
+	binding, bindingLoaded := clientState.bindings.get(original.original.Destination)
 	bindingReady := bindingLoaded &&
 		binding.address == redirectAddress &&
 		binding.connected == original.original.ConnectedUDP
@@ -285,7 +282,7 @@ func (t *sharedUDPClientTable) setClientBinding(
 	destination := original.original.Destination
 	connected := original.original.ConnectedUDP
 	clientState.access.RLock()
-	current, loaded := clientState.bindings[destination]
+	current, loaded := clientState.bindings.get(destination)
 	clientState.access.RUnlock()
 	if loaded && current.address == redirectAddress && current.connected == connected &&
 		current.replyAlias == original.replyAlias {
@@ -294,7 +291,7 @@ func (t *sharedUDPClientTable) setClientBinding(
 
 	clientState.access.Lock()
 	defer clientState.access.Unlock()
-	current, loaded = clientState.bindings[destination]
+	current, loaded = clientState.bindings.get(destination)
 	if loaded && current.address == redirectAddress && current.connected == connected &&
 		current.replyAlias == original.replyAlias {
 		return nil, false
@@ -302,7 +299,7 @@ func (t *sharedUDPClientTable) setClientBinding(
 	if original.replyAlias && (!loaded || !current.replyAlias) && clientState.replyAliasCount >= sharedUDPReplyAliasLimit {
 		return nil, false
 	}
-	clientState.originals[redirectAddress] = original
+	clientState.originals.set(redirectAddress, original)
 	if len(original.original.SourceMAC) != 0 {
 		clientState.sourceMAC = append(clientState.sourceMAC[:0], original.original.SourceMAC...)
 	}
@@ -314,7 +311,7 @@ func (t *sharedUDPClientTable) setClientBinding(
 		sharedFlow: original.sharedFlow,
 		replyAlias: original.replyAlias,
 	}
-	clientState.bindings[destination] = binding
+	clientState.bindings.set(destination, binding)
 	if original.replyAlias && (!loaded || !current.replyAlias) {
 		clientState.replyAliasCount++
 	} else if !original.replyAlias && loaded && current.replyAlias {
@@ -354,12 +351,12 @@ func (t *sharedUDPClientTable) setClientBinding(
 }
 
 func (s *sharedUDPClientState) deleteUnusedOriginalLocked(address netip.Addr) bool {
-	for _, binding := range s.bindings {
+	for _, binding := range s.bindings.all() {
 		if binding.address == address {
 			return false
 		}
 	}
-	delete(s.originals, address)
+	s.originals.remove(address)
 	return true
 }
 
@@ -389,14 +386,14 @@ func (t *sharedUDPClientTable) retireClient(key udpSessionKey, expectedState *sh
 	defer expectedState.access.Unlock()
 	t.redirectAccess.Lock()
 	defer t.redirectAccess.Unlock()
-	for address := range expectedState.originals {
+	for address := range expectedState.originals.all() {
 		reference := sharedUDPRedirectReference{client: key.Source, address: address}
 		if current := t.redirectSessions[reference]; current.key == key && current.state == expectedState {
 			delete(t.redirectSessions, reference)
 		}
 	}
 	var released []sharedUDPRedirectRelease
-	for _, binding := range expectedState.bindings {
+	for _, binding := range expectedState.bindings.all() {
 		if !binding.connected && t.releaseRedirectLocked(binding.reference) {
 			released = append(released, sharedUDPRedirectRelease{
 				reference:  binding.reference,
@@ -404,8 +401,8 @@ func (t *sharedUDPClientTable) retireClient(key udpSessionKey, expectedState *sh
 			})
 		}
 	}
-	clear(expectedState.bindings)
-	clear(expectedState.originals)
+	expectedState.bindings.clear()
+	expectedState.originals.clear()
 	expectedState.replyAliasCount = 0
 	expectedState.connectedBinding.Store(nil)
 	return released
@@ -439,7 +436,7 @@ func (s *sharedUDPClientState) redirectBinding(destination netip.AddrPort) (shar
 	if s.connected {
 		destination = s.connectedDestination
 	}
-	binding, loaded := s.bindings[destination]
+	binding, loaded := s.bindings.get(destination)
 	s.access.RUnlock()
 	return binding, loaded
 }
@@ -450,7 +447,7 @@ func (s *sharedUDPClientState) replyTemplate(destination netip.AddrPort, shared 
 	if s.replyAliasCount >= sharedUDPReplyAliasLimit {
 		return sharedUDPRedirectBinding{}, false
 	}
-	for _, binding := range s.bindings {
+	for _, binding := range s.bindings.all() {
 		if binding.address.Is4() == destination.Addr().Is4() && (!shared || binding.sharedFlow != nil) {
 			return binding, true
 		}
@@ -469,7 +466,7 @@ func (s *sharedUDPClientState) setConnected(connected bool, destination netip.Ad
 	s.connected = connected
 	if connected {
 		s.connectedDestination = destination
-		if binding, loaded := s.bindings[destination]; loaded {
+		if binding, loaded := s.bindings.get(destination); loaded {
 			connectedBinding := binding
 			s.connectedBinding.Store(&connectedBinding)
 		} else {

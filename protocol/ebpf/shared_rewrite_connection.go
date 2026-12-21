@@ -181,7 +181,9 @@ func (w *sharedPacketWriter) WritePacket(buffer *buf.Buffer, destination M.Socks
 	defer w.sharedRewrite.lifecycleAccess.RUnlock()
 	binding, err := w.ensureReplyBinding(destination.AddrPort())
 	if err != nil {
-		return E.Cause(err, "recover missing shared-network UDP token for ", destination)
+		var rejected udpReplyRejected
+		rejected.reject(E.Cause(err, "recover missing shared-network UDP token for ", destination))
+		return rejected.err()
 	}
 	return w.sharedRewrite.listeners.writeUDP(buffer.Bytes(), binding.packetInfo, w.key.Source, binding.address)
 }
@@ -195,16 +197,28 @@ func (w *sharedPacketWriter) WritePacketBatch(buffers []*buf.Buffer, destination
 	defer w.sharedRewrite.lifecycleAccess.RUnlock()
 	scratch := acquireUDPBatchMetadata(len(buffers))
 	defer releaseUDPBatchMetadata(scratch)
+	var rejected udpReplyRejected
+	kept := 0
 	for index, destination := range destinations {
 		binding, err := w.ensureReplyBinding(destination.AddrPort())
 		if err != nil {
-			buf.ReleaseMulti(buffers)
-			return E.Cause(err, "recover missing shared-network UDP token for ", destination)
+			buffers[index].Release()
+			rejected.reject(E.Cause(err, "recover missing shared-network UDP token for ", destination))
+			continue
 		}
-		scratch.packetInfos[index] = binding.packetInfo
-		scratch.sources[index] = binding.address
+		buffers[kept] = buffers[index]
+		scratch.packetInfos[kept] = binding.packetInfo
+		scratch.sources[kept] = binding.address
+		kept++
 	}
-	return w.sharedRewrite.listeners.writeUDPBatch(buffers, scratch.packetInfos, w.key.Source, scratch.sources)
+	if kept == 0 {
+		return rejected.err()
+	}
+	clear(buffers[kept:])
+	return errors.Join(
+		w.sharedRewrite.listeners.writeUDPBatch(buffers[:kept], scratch.packetInfos[:kept], w.key.Source, scratch.sources[:kept]),
+		rejected.err(),
+	)
 }
 
 func (w *sharedPacketWriter) ensureReplyBinding(destination netip.AddrPort) (sharedUDPRedirectBinding, error) {

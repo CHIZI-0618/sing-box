@@ -85,7 +85,7 @@ func (d EBPFDiagnostics) WriteText(w io.Writer) error {
 			receive.GROPackets, receive.GROSegments, receive.Truncated,
 		))
 	}
-	lines = append(lines, fmt.Sprintf("UDP relay writes: calls=%d batches=%d packets=%d busy_drops=%d too_large=%d", d.UDP.NAT.WriteCalls, d.UDP.NAT.WriteBatches, d.UDP.NAT.WritePackets, d.UDP.NAT.SendBusyDrops, d.UDP.NAT.SendTooLargeDrops))
+	lines = append(lines, fmt.Sprintf("UDP relay writes: calls=%d batches=%d packets=%d busy_drops=%d too_large=%d reply_rejected=%d", d.UDP.NAT.WriteCalls, d.UDP.NAT.WriteBatches, d.UDP.NAT.WritePackets, d.UDP.NAT.SendBusyDrops, d.UDP.NAT.SendTooLargeDrops, d.UDP.NAT.ReplyRejectedDrops))
 	lines = append(lines, fmt.Sprintf(
 		"UDP NAT: active=%d created=%d capacity_evictions=%d queue_depth=%d queue_bytes=%d/%d queue_drops=%d socket_release_events=%d socket_release_matched=%d pending_release_capacity_rejected=%d redirect_admission_failures=%d udp_token_admission_failures=%d udp_token_reverse_failures=%d udp_peer_admission_failures=%d tcp_peer_admission_failures=%d udp_recovery_admission_failures=%d",
 		d.UDP.NAT.ActiveSessions, d.UDP.NAT.CreatedSessions, d.UDP.NAT.CapacityEvictions,

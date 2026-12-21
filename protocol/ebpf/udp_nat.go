@@ -5,6 +5,7 @@ package ebpf
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -56,6 +57,7 @@ type udpNATService struct {
 	createdSessions                atomic.Uint64
 	sendBusyDrops                  atomic.Uint64
 	sendTooLargeDrops              atomic.Uint64
+	replyRejectedDrops             atomic.Uint64
 	socketReleaseEvents            atomic.Uint64
 	socketReleaseMatched           atomic.Uint64
 	pendingReleaseCapacityRejected atomic.Uint64
@@ -383,7 +385,11 @@ func (c *udpNATConn) dequeuePacketLocked() (udpNATPacket, bool) {
 	c.packetQueue[c.packetHead] = udpNATPacket{}
 	c.packetHead++
 	if c.packetHead == len(c.packetQueue) {
-		c.packetQueue = c.packetQueue[:0]
+		if cap(c.packetQueue) > udpNATRetainedQueueSlots {
+			c.packetQueue = nil
+		} else {
+			c.packetQueue = c.packetQueue[:0]
+		}
 		c.packetHead = 0
 	} else if c.packetHead >= len(c.packetQueue)/2 {
 		remaining := copy(c.packetQueue, c.packetQueue[c.packetHead:])
@@ -397,6 +403,8 @@ func (c *udpNATConn) dequeuePacketLocked() (udpNATPacket, bool) {
 	c.service.queueDepth.Add(-1)
 	return packet, true
 }
+
+const udpNATRetainedQueueSlots = 64
 
 type udpNATPacket struct {
 	buffer      *buf.Buffer
@@ -514,6 +522,7 @@ func (s *udpNATService) diagnostics() UDPNATDiagnostics {
 		WritePackets:                   s.writePackets.Load(),
 		SendBusyDrops:                  s.sendBusyDrops.Load(),
 		SendTooLargeDrops:              s.sendTooLargeDrops.Load(),
+		ReplyRejectedDrops:             s.replyRejectedDrops.Load(),
 		SocketReleaseEvents:            s.socketReleaseEvents.Load(),
 		SocketReleaseMatched:           s.socketReleaseMatched.Load(),
 		PendingReleaseCapacityRejected: s.pendingReleaseCapacityRejected.Load(),
@@ -651,7 +660,7 @@ func (c *udpNATConn) writeResult(err error, packets int, batchFlag ...bool) erro
 	if batch {
 		c.service.writeBatches.Add(1)
 	}
-	var drops udpio.DatagramWriteDrops
+	var drops udpWriteDrops
 	fatal := collectUDPWriteDrops(err, &drops)
 	if drops.Busy > 0 {
 		c.service.sendBusyDrops.Add(uint64(drops.Busy))
@@ -659,7 +668,10 @@ func (c *udpNATConn) writeResult(err error, packets int, batchFlag ...bool) erro
 	if drops.TooLarge > 0 {
 		c.service.sendTooLargeDrops.Add(uint64(drops.TooLarge))
 	}
-	if fatal == nil && packets > drops.Busy+drops.TooLarge {
+	if drops.rejected > 0 {
+		c.service.replyRejectedDrops.Add(uint64(drops.rejected))
+	}
+	if fatal == nil && packets > drops.Busy+drops.TooLarge+drops.rejected {
 		c.refresh()
 	}
 	return fatal
@@ -667,13 +679,49 @@ func (c *udpNATConn) writeResult(err error, packets int, batchFlag ...bool) erro
 
 // Only explicit reports from the send path are recoverable. In particular,
 // errors.Is(err, EMSGSIZE) on a joined error could also hide a fatal sibling.
-func collectUDPWriteDrops(err error, drops *udpio.DatagramWriteDrops) error {
+type udpWriteDrops struct {
+	udpio.DatagramWriteDrops
+	rejected int
+}
+
+type udpReplyRejected struct {
+	packets int
+	cause   error
+}
+
+func (e *udpReplyRejected) Error() string {
+	return fmt.Sprint("UDP replies rejected: ", e.packets, ": ", e.cause)
+}
+func (e *udpReplyRejected) Unwrap() error { return e.cause }
+func (e *udpReplyRejected) reject(err error) {
+	e.packets++
+	if e.cause == nil {
+		e.cause = err
+	}
+}
+func (e *udpReplyRejected) err() error {
+	if e.packets == 0 {
+		return nil
+	}
+	return e
+}
+func rejectUDPReplies(rejected *udpReplyRejected, buffers []*buf.Buffer, err error) {
+	buf.ReleaseMulti(buffers)
+	for range buffers {
+		rejected.reject(err)
+	}
+}
+
+func collectUDPWriteDrops(err error, drops *udpWriteDrops) error {
 	switch err := err.(type) {
 	case nil:
 		return nil
 	case *udpio.DatagramWriteDrops:
 		drops.Busy += err.Busy
 		drops.TooLarge += err.TooLarge
+		return nil
+	case *udpReplyRejected:
+		drops.rejected += err.packets
 		return nil
 	case interface{ Unwrap() []error }:
 		var fatal error
@@ -731,17 +779,22 @@ func (c *udpNATConn) WaitReadPackets() ([]*buf.Buffer, []M.Socksaddr, error) {
 	if batchSize <= 0 {
 		batchSize = 1
 	}
-	buffers := []*buf.Buffer{buffer}
-	destinations := []M.Socksaddr{destination}
-	for len(buffers) < batchSize {
-		c.packetAccess.Lock()
+	c.packetAccess.Lock()
+	count := min(batchSize, 1+len(c.packetQueue)-c.packetHead)
+	buffers := make([]*buf.Buffer, 1, count)
+	destinations := make([]M.Socksaddr, 1, count)
+	buffers[0], destinations[0] = buffer, destination
+	for len(buffers) < count {
 		packet, loaded := c.dequeuePacketLocked()
-		c.packetAccess.Unlock()
 		if !loaded {
 			break
 		}
-		buffers = append(buffers, options.Copy(packet.buffer))
+		buffers = append(buffers, packet.buffer)
 		destinations = append(destinations, packet.destination)
+	}
+	c.packetAccess.Unlock()
+	for index := 1; index < len(buffers); index++ {
+		buffers[index] = options.Copy(buffers[index])
 	}
 	return buffers, destinations, nil
 }
@@ -845,6 +898,10 @@ func (c *udpNATConn) closeFromCache() {
 // handler-close path from repeating map cleanup.
 func (c *udpNATConn) handleClose(err error) {
 	c.cleanupOnce.Do(func() {
+		// Stop packet admission before retiring state. Otherwise a packet can
+		// recreate client state in the gap between onClose and Close, leaving
+		// kernel references without a live NAT session to own them.
+		c.close()
 		if c.onClose != nil {
 			c.onClose(err)
 		}

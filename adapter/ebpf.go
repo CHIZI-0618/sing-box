@@ -322,6 +322,7 @@ type EBPFUDPNATDiagnostics struct {
 	WritePackets                   uint64 `json:"write_packets"`
 	SendBusyDrops                  uint64 `json:"send_busy_drops"`
 	SendTooLargeDrops              uint64 `json:"send_too_large_drops"`
+	ReplyRejectedDrops             uint64 `json:"reply_rejected_drops"`
 	SocketReleaseEvents            uint64 `json:"socket_release_events"`
 	SocketReleaseMatched           uint64 `json:"socket_release_matched"`
 	PendingReleaseCapacityRejected uint64 `json:"pending_release_capacity_rejected"`
