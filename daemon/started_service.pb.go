@@ -11038,6 +11038,7 @@ type EBPFUDPNATDiagnostics struct {
 	WritePackets                   uint64                 `protobuf:"varint,21,opt,name=writePackets,proto3" json:"writePackets,omitempty"`
 	QueueBytes                     int64                  `protobuf:"varint,22,opt,name=queueBytes,proto3" json:"queueBytes,omitempty"`
 	QueueByteCapacity              int64                  `protobuf:"varint,23,opt,name=queueByteCapacity,proto3" json:"queueByteCapacity,omitempty"`
+	ReplyRejectedDrops             uint64                 `protobuf:"varint,24,opt,name=replyRejectedDrops,proto3" json:"replyRejectedDrops,omitempty"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
 }
@@ -11222,6 +11223,13 @@ func (x *EBPFUDPNATDiagnostics) GetQueueBytes() int64 {
 func (x *EBPFUDPNATDiagnostics) GetQueueByteCapacity() int64 {
 	if x != nil {
 		return x.QueueByteCapacity
+	}
+	return 0
+}
+
+func (x *EBPFUDPNATDiagnostics) GetReplyRejectedDrops() uint64 {
+	if x != nil {
+		return x.ReplyRejectedDrops
 	}
 	return 0
 }
@@ -12472,7 +12480,7 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\x17assignmentLookupMissing\x18\x1d \x01(\x04R\x17assignmentLookupMissing\x124\n" +
 	"\x15assignmentLookupStale\x18\x1e \x01(\x04R\x15assignmentLookupStaleJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
-	"\x10\v\"\xc7\b\n" +
+	"\x10\v\"\xf7\b\n" +
 	"\x15EBPFUDPNATDiagnostics\x12&\n" +
 	"\x0eactiveSessions\x18\x01 \x01(\x03R\x0eactiveSessions\x12(\n" +
 	"\x0fcreatedSessions\x18\x02 \x01(\x04R\x0fcreatedSessions\x12,\n" +
@@ -12504,7 +12512,8 @@ const file_daemon_started_service_proto_rawDesc = "" +
 	"\n" +
 	"queueBytes\x18\x16 \x01(\x03R\n" +
 	"queueBytes\x12,\n" +
-	"\x11queueByteCapacity\x18\x17 \x01(\x03R\x11queueByteCapacityJ\x04\b\b\x10\tR\x18releaseNotificationDrops\"\xda\x01\n" +
+	"\x11queueByteCapacity\x18\x17 \x01(\x03R\x11queueByteCapacity\x12.\n" +
+	"\x12replyRejectedDrops\x18\x18 \x01(\x04R\x12replyRejectedDropsJ\x04\b\b\x10\tR\x18releaseNotificationDrops\"\xda\x01\n" +
 	"\x1aEBPFPolicyEpochDiagnostics\x12&\n" +
 	"\x0elocalConfirmed\x18\x01 \x01(\x04R\x0elocalConfirmed\x12$\n" +
 	"\rlocalExpected\x18\x02 \x01(\x04R\rlocalExpected\x12(\n" +

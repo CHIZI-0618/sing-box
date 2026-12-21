@@ -1235,6 +1235,7 @@ message EBPFUDPNATDiagnostics {
   uint64 writePackets = 21;
   int64 queueBytes = 22;
   int64 queueByteCapacity = 23;
+	uint64 replyRejectedDrops = 24;
 }
 
 message EBPFPolicyEpochDiagnostics {
