@@ -32,6 +32,137 @@ func TestMMsgHdrABI(t *testing.T) {
 	}
 }
 
+func TestOOBReadWindowAdaptsToTraffic(t *testing.T) {
+	window := &oobPacketBatchReadWaiter{oobSize: 128, batchSize: 64, window: initialOOBReadWindow}
+	window.sizeWindow()
+	if len(window.buffers) != 4 || len(window.messages) != 4 || len(window.control) != 4 {
+		t.Fatalf("initial read window = %d/%d/%d, want 4", len(window.buffers), len(window.messages), len(window.control))
+	}
+	window.adaptWindow(4)
+	if window.window != 8 {
+		t.Fatalf("full read grew window to %d, want 8", window.window)
+	}
+	window.adaptWindow(8)
+	if window.window != 16 {
+		t.Fatalf("second full read grew window to %d, want 16", window.window)
+	}
+	window.adaptWindow(4)
+	if window.window != 8 {
+		t.Fatalf("low utilization shrank window to %d, want 8", window.window)
+	}
+	window.adaptWindow(1)
+	if window.window != initialOOBReadWindow {
+		t.Fatalf("quiet read shrank window to %d, want %d", window.window, initialOOBReadWindow)
+	}
+	window.releaseBuffers()
+
+	small := &oobPacketBatchReadWaiter{oobSize: 128, batchSize: 2}
+	small.window = min(initialOOBReadWindow, small.batchSize)
+	small.sizeWindow()
+	if small.window != 2 || len(small.messages) != 2 {
+		t.Fatalf("small batch window = %d/%d, want 2/2", small.window, len(small.messages))
+	}
+	small.releaseBuffers()
+}
+
+func TestOOBReadWindowTracksRealSocketTraffic(t *testing.T) {
+	receiver, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receiver.Close()
+	sender, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+	reader, ok := NewOOBPacketBatchReadWaiter(receiver, 256)
+	if !ok {
+		t.Fatal("no OOB batch reader")
+	}
+	waiter := reader.(*oobPacketBatchReadWaiter)
+	t.Cleanup(waiter.releaseBuffers)
+	rawConn, err := receiver.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	controlErr := rawConn.Control(func(fd uintptr) {
+		if setErr := unix.SetsockoptInt(int(fd), unix.IPPROTO_UDP, unix.UDP_GRO, 0); setErr != nil {
+			err = setErr
+		}
+	})
+	if controlErr != nil {
+		t.Fatal(controlErr)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiter.gro = false
+	const batchSize = 64
+	reader.InitializeReadWaiter(N.ReadWaitOptions{BatchSize: batchSize})
+	if err = receiver.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	target := receiver.LocalAddr().(*net.UDPAddr).AddrPort()
+	send := func(count int) {
+		t.Helper()
+		for range count {
+			if _, err := sender.WriteToUDPAddrPort([]byte("x"), target); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	read := func() int {
+		t.Helper()
+		buffers, _, _, readErr := reader.WaitReadOOBPackets()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		count := len(buffers)
+		buf.ReleaseMulti(buffers)
+		return count
+	}
+	allocated := func() int {
+		var count int
+		for _, buffer := range waiter.buffers {
+			if buffer != nil {
+				count++
+			}
+		}
+		return count
+	}
+
+	send(1)
+	if n := read(); n != 1 {
+		t.Fatalf("read %d datagrams, want 1", n)
+	}
+	if waiter.window != initialOOBReadWindow || allocated() > initialOOBReadWindow {
+		t.Fatalf("one datagram left window=%d with %d buffers, want %d", waiter.window, allocated(), initialOOBReadWindow)
+	}
+
+	const backlog = 3 * batchSize
+	send(backlog)
+	var received, largest int
+	for received < backlog {
+		n := read()
+		received += n
+		largest = max(largest, n)
+	}
+	if largest != batchSize {
+		t.Fatalf("largest read = %d, want the batch size %d", largest, batchSize)
+	}
+
+	for range 8 {
+		send(1)
+		if n := read(); n != 1 {
+			t.Fatalf("read %d datagrams, want 1", n)
+		}
+	}
+	if waiter.window != initialOOBReadWindow || allocated() > initialOOBReadWindow {
+		t.Fatalf("sparse traffic left window=%d with %d buffers, want %d", waiter.window, allocated(), initialOOBReadWindow)
+	}
+}
+
 func TestUDPGROControlAndSegmentation(t *testing.T) {
 	control := make([]byte, unix.CmsgSpace(4))
 	header := (*unix.Cmsghdr)(unsafe.Pointer(&control[0]))
