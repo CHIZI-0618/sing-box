@@ -4,8 +4,10 @@ package ebpf
 
 import (
 	"testing"
+	"time"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
+	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
 )
 
 func TestTCAssignmentPressureHysteresis(t *testing.T) {
@@ -24,6 +26,39 @@ func TestTCAssignmentPressureHysteresis(t *testing.T) {
 	if active || rounds != 0 || entered || !exited {
 		t.Fatalf("pressure did not clear: active=%v rounds=%d entered=%v exited=%v", active, rounds, entered, exited)
 	}
+}
+
+func TestTCReturnReleaseSchedulesEarlierThanNormalCooldown(t *testing.T) {
+	now := time.Now()
+	job := newMaintenanceJob(ebpfRuntime.MaintenanceSchedule{
+		Watchdog:     time.Minute,
+		Continuation: time.Second,
+		Cooldown:     30 * time.Second,
+		Pressure:     time.Second,
+	})
+	job.Finish(now, true, false, nil)
+	scheduleTCReturnRelease(job, now, 2*time.Second)
+	if job.Ready(now.Add(1500 * time.Millisecond)) {
+		t.Fatal("released return route became eligible before its grace period")
+	}
+	if !job.Ready(now.Add(3 * time.Second)) {
+		t.Fatal("released return route did not shorten the normal 30-second cooldown")
+	}
+
+	job.Stop()
+	job = newMaintenanceJob(ebpfRuntime.MaintenanceSchedule{
+		Watchdog: time.Minute,
+		Cooldown: 30 * time.Second,
+	})
+	job.Finish(now, true, false, nil)
+	scheduleTCReturnRelease(job, now, time.Millisecond)
+	if job.Ready(now.Add(500 * time.Millisecond)) {
+		t.Fatal("minimum release interval was not enforced")
+	}
+	if !job.Ready(now.Add(2 * time.Second)) {
+		t.Fatal("minimum release deadline did not become eligible")
+	}
+	job.Stop()
 }
 
 func TestTCAssignmentPartialUsageIsNotPressureEvidence(t *testing.T) {

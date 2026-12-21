@@ -16,14 +16,28 @@ const (
 	tcAssignmentPressureEnterPercent = 70
 	tcAssignmentPressureExitPercent  = 50
 	tcAssignmentPressureExitRounds   = 3
+	tcReturnReleaseMinInterval       = time.Second
 )
 
 func (i *Inbound) maintainTCAssignments(job *maintenanceJob) {
 	if !job.Ready(time.Now()) {
 		return
 	}
-	complete, err := i.sweepTCAssignmentMaintenance()
-	job.Finish(time.Now(), complete, i.tcAssignmentSweepPressure.Load(), err)
+	complete, releaseDue, err := i.sweepTCAssignmentMaintenance()
+	now := time.Now()
+	job.Finish(now, complete, i.tcAssignmentSweepPressure.Load(), err)
+	if err == nil && complete {
+		scheduleTCReturnRelease(job, now, releaseDue)
+	}
+}
+
+func scheduleTCReturnRelease(job *maintenanceJob, now time.Time, releaseDue time.Duration) {
+	if releaseDue <= 0 {
+		return
+	}
+	// Released routes have a short grace period. Schedule their reclaim close
+	// to expiry instead of waiting for the much longer normal scan cooldown.
+	job.Schedule(now.Add(max(releaseDue, tcReturnReleaseMinInterval)))
 }
 
 // startTCAssignmentJanitor owns the TC assignment side of the same bounded
@@ -96,10 +110,10 @@ func (i *Inbound) runTCAssignmentJanitor(ctx context.Context, done chan<- struct
 // sweepTCAssignmentMaintenance is shared by the standalone TC janitor and the
 // shared packet-rewrite maintenance worker. It keeps pressure hysteresis in
 // the inbound so both paths expose identical state and cleanup behavior.
-func (i *Inbound) sweepTCAssignmentMaintenance() (bool, error) {
+func (i *Inbound) sweepTCAssignmentMaintenance() (bool, time.Duration, error) {
 	backend := i.tcBackend()
 	if backend == nil || backend.IsClosed() {
-		return true, nil
+		return true, 0, nil
 	}
 	maxIdle := tcAssignmentNormalMaxIdle
 	if i.tcAssignmentSweepPressure.Load() {
@@ -109,10 +123,14 @@ func (i *Inbound) sweepTCAssignmentMaintenance() (bool, error) {
 	i.recordTCAssignmentSweep(result)
 	if err != nil {
 		i.interfaceWarnings.reconcile.warn(i.logger, "sweep TC eBPF assignments: ", err)
-		return true, err
+		return true, 0, err
+	}
+	var releaseDue time.Duration
+	if result.ReleasedPending != 0 {
+		releaseDue = max(result.ReleasedDue, time.Nanosecond)
 	}
 	if !result.Complete || !result.UsageKnown || !result.ReturnUsageKnown {
-		return false, nil
+		return false, releaseDue, nil
 	}
 	// Both maps share the worker, but a nearly-full return map must not be
 	// hidden behind a mostly-empty assignment map after TCP accepts.
@@ -139,7 +157,7 @@ func (i *Inbound) sweepTCAssignmentMaintenance() (bool, error) {
 			"capacity": pressureUsage.Capacity,
 		}))
 	}
-	return true, nil
+	return true, releaseDue, nil
 }
 
 func updateTCAssignmentPressure(active bool, belowExitRounds uint32, usage commonEBPF.MapUsage) (bool, uint32, bool, bool) {
