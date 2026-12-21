@@ -3,11 +3,15 @@
 package udpio
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"net"
+	"net/netip"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
@@ -169,6 +173,169 @@ func TestUDPGSOGroupingKeepsDatagramProgress(t *testing.T) {
 			t.Fatal("offload retained packet pointers after reset")
 		}
 	}
+}
+
+func TestUDPGSOGroupingPreservesIdenticalAncillaryData(t *testing.T) {
+	messages, iovecs := testGSOMessages()
+	for index := range iovecs {
+		iovecs[index].SetLen(512)
+	}
+	controls := [][]byte{
+		testPacketInfoControl(1),
+		testPacketInfoControl(1),
+		testPacketInfoControl(2),
+		testPacketInfoControl(2),
+	}
+	for index := range messages {
+		messages[index].msgHdr.Control = &controls[index][0]
+		messages[index].msgHdr.SetControllen(len(controls[index]))
+	}
+	var offload datagramBatchOffload
+	sent, errno := offload.sendWith(-1, messages, 0, func(_ int, groups []mmsghdr, _ int) (int, syscall.Errno) {
+		if len(groups) != 2 {
+			t.Fatalf("got %d groups, want two source-address groups", len(groups))
+		}
+		for index, start := range []int{0, 2} {
+			group := groups[index].msgHdr
+			if group.Iovlen != 2 {
+				t.Fatalf("group %d has %d iovecs, want 2", index, group.Iovlen)
+			}
+			wantControl := controls[start]
+			gotControl := unsafe.Slice(group.Control, int(group.Controllen))
+			if len(gotControl) != len(wantControl)+unix.CmsgSpace(2) || !bytes.Equal(gotControl[:len(wantControl)], wantControl) {
+				t.Fatalf("group %d did not preserve packet-info control data", index)
+			}
+			segment := gotControl[len(wantControl):]
+			segmentHeader := (*unix.Cmsghdr)(unsafe.Pointer(&segment[0]))
+			if segmentHeader.Level != unix.IPPROTO_UDP || segmentHeader.Type != unix.UDP_SEGMENT ||
+				binary.NativeEndian.Uint16(segment[unix.CmsgLen(0):]) != 512 {
+				t.Fatalf("group %d has invalid UDP_SEGMENT control", index)
+			}
+		}
+		return len(groups), 0
+	})
+	if errno != 0 || sent != len(messages) {
+		t.Fatalf("send progress = %d, errno=%v; want %d datagrams", sent, errno, len(messages))
+	}
+	for index := range messages {
+		if messages[index].msgHdr.Control != &controls[index][0] || messages[index].msgHdr.Controllen != uint64(len(controls[index])) ||
+			messages[index].msgHdr.Iov != &iovecs[index] || messages[index].msgHdr.Iovlen != 1 {
+			t.Fatalf("offload mutated original message %d", index)
+		}
+	}
+}
+
+func TestUDPGSOLeavesOversizedAncillaryDataUngrouped(t *testing.T) {
+	messages, _ := testGSOMessages()
+	control := make([]byte, offloadControlSpace)
+	for index := range messages {
+		messages[index].msgHdr.Control = &control[0]
+		messages[index].msgHdr.SetControllen(len(control))
+	}
+	var offload datagramBatchOffload
+	_, errno := offload.sendWith(-1, messages, 0, func(_ int, pending []mmsghdr, _ int) (int, syscall.Errno) {
+		if len(pending) != len(messages) {
+			t.Fatal("oversized control data was grouped")
+		}
+		for _, message := range pending {
+			if message.msgHdr.Iovlen != 1 || message.msgHdr.Controllen != uint64(len(control)) {
+				t.Fatal("oversized control data was changed")
+			}
+		}
+		return len(pending), 0
+	})
+	if errno != 0 {
+		t.Fatalf("send error = %v", errno)
+	}
+}
+
+func TestUDPGSOAcceptsAlignedIPv6AncillaryData(t *testing.T) {
+	control := make([]byte, unix.CmsgSpace(20))
+	header := (*unix.Cmsghdr)(unsafe.Pointer(&control[0]))
+	header.Level = unix.IPPROTO_IPV6
+	header.Type = unix.IPV6_PKTINFO
+	header.SetLen(unix.CmsgLen(20))
+	if len(control)%unix.CmsgSpace(0) == 0 {
+		t.Fatal("test control data must exercise a non-header-sized cmsg alignment")
+	}
+	if !validMessageControl(control) {
+		t.Fatal("valid IPv6 packet-info control was rejected")
+	}
+	messages, iovecs := testGSOMessages()
+	for index := range iovecs {
+		iovecs[index].SetLen(512)
+		messages[index].msgHdr.Control = &control[0]
+		messages[index].msgHdr.SetControllen(len(control))
+	}
+	var offload datagramBatchOffload
+	_, errno := offload.sendWith(-1, messages, 0, func(_ int, groups []mmsghdr, _ int) (int, syscall.Errno) {
+		if len(groups) != 1 || groups[0].msgHdr.Iovlen != uint64(len(messages)) {
+			t.Fatalf("IPv6 packet-info messages were not grouped: %d groups", len(groups))
+		}
+		return len(groups), 0
+	})
+	if errno != 0 {
+		t.Fatalf("send error = %v", errno)
+	}
+}
+
+// The kernel must accept IP_PKTINFO and UDP_SEGMENT together and deliver
+// each original datagram with the selected source address.
+func TestOOBBatchWriterSegmentsRepliesWithSourceControl(t *testing.T) {
+	receiver, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receiver.Close()
+	sender, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+	writer, created := NewOOBPacketBatchWriter(sender, false)
+	if !created {
+		t.Skip("OOB batch writer unavailable")
+	}
+	source := unix.PktInfo4(&unix.Inet4Pktinfo{Spec_dst: [4]byte{127, 0, 0, 2}})
+	destination := M.SocksaddrFromNet(receiver.LocalAddr())
+	sizes := []int{100, 100, 100, 40}
+	buffers := make([]*buf.Buffer, len(sizes))
+	oobs := make([][]byte, len(sizes))
+	destinations := make([]M.Socksaddr, len(sizes))
+	for index, size := range sizes {
+		buffers[index] = buf.As(bytes.Repeat([]byte{byte('a' + index)}, size)).ToOwned()
+		oobs[index] = source
+		destinations[index] = destination
+	}
+	if err = writer.WriteOOBPacketBatch(buffers, oobs, destinations); err != nil {
+		t.Fatal(err)
+	}
+	if writer.(*oobPacketBatchWriter).offload.disabled {
+		t.Fatal("kernel refused UDP_SEGMENT with IP_PKTINFO; fallback hid a missing fast path")
+	}
+	if err = receiver.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	packet := make([]byte, 2048)
+	for index, size := range sizes {
+		n, from, readErr := receiver.ReadFromUDPAddrPort(packet)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if n != size || packet[0] != byte('a'+index) || from.Addr() != netip.MustParseAddr("127.0.0.2") {
+			t.Fatalf("datagram %d: %d bytes %q from %v", index, n, packet[0], from)
+		}
+	}
+}
+
+func testPacketInfoControl(addressByte byte) []byte {
+	control := make([]byte, unix.CmsgSpace(12))
+	header := (*unix.Cmsghdr)(unsafe.Pointer(&control[0]))
+	header.Level = unix.IPPROTO_IP
+	header.Type = unix.IP_PKTINFO
+	header.SetLen(unix.CmsgLen(12))
+	control[unix.CmsgLen(0)] = addressByte
+	return control
 }
 
 func TestUDPGSOFallbackKeepsUnsentDatagrams(t *testing.T) {
