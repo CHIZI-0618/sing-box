@@ -114,17 +114,12 @@ func (s *sharedRewrite) prepareBackend() (*ECommon.SharedPacketRewriteBackend, e
 	if err != nil {
 		return nil, err
 	}
-	s.inbound.bypassRuleSetAccess.Lock()
-	initialPolicy, policyErr := s.inbound.combineDestinationDecisions(
-		s.inbound.sharedInitialDestinations,
-		s.inbound.sharedBypassRules.policy,
-	)
+	initialPolicy, policyErr := s.inbound.sharedStartingPolicy()
 	if policyErr == nil {
 		_, err = backend.UpdateDestinationDecisions(initialPolicy)
 	} else {
 		err = policyErr
 	}
-	s.inbound.bypassRuleSetAccess.Unlock()
 	if err != nil {
 		return nil, E.Errors(err, backend.Close())
 	}

@@ -109,6 +109,9 @@ func (i *Inbound) startBypassRuleSetWorkerLocked() {
 	if i.policyCancel != nil || i.policyWake == nil {
 		return
 	}
+	if len(i.localBypassRules.ruleSets) == 0 && len(i.sharedBypassRules.ruleSets) == 0 {
+		return
+	}
 	ctx, cancel := context.WithCancel(i.ctx)
 	i.policyCancel = cancel
 	i.policyDone = make(chan struct{})
@@ -281,7 +284,20 @@ func (i *Inbound) applySharedBypassCIDRPolicyLocked(policy []commonEBPF.CIDRDeci
 }
 func (i *Inbound) applyRuleSetPolicyLocked(shared bool, policy []commonEBPF.CIDRDecision) error {
 	state, name, _ := i.ruleSetScope(shared)
+	if shared {
+		// Publish before looking up backends: a backend currently being prepared
+		// starts from this policy and never needs to acquire bypassRuleSetAccess
+		// while reconciliation holds its own runtime lock.
+		i.sharedDestinationPolicy.Store(&policy)
+	}
 	return i.applyRuleSetPolicyToBackends(state, name, policy, i.policyBackends(shared))
+}
+
+func (i *Inbound) sharedStartingPolicy() ([]commonEBPF.CIDRDecision, error) {
+	if policy := i.sharedDestinationPolicy.Load(); policy != nil {
+		return *policy, nil
+	}
+	return i.combineDestinationDecisions(i.sharedInitialDestinations, nil)
 }
 
 func (i *Inbound) applyRuleSetPolicyToBackends(state *bypassRuleSetState, name string, policy []commonEBPF.CIDRDecision, targets []bypassPolicyBackend) error {

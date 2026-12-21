@@ -10,8 +10,11 @@ import (
 	"runtime"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
+	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
 	"github.com/sagernet/sing-box/adapter"
 	E "github.com/sagernet/sing/common/exceptions"
+
+	"golang.org/x/sys/unix"
 )
 
 func (i *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
@@ -35,6 +38,9 @@ func (i *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		if i.localCgroupEnabled() || i.sharedRewriteEnabled() {
 			if err := commonEBPF.ReclaimRedirectRoutes(); err != nil {
 				return E.Cause(err, "reclaim stale eBPF redirect routes")
+			}
+			if err := ebpfRuntime.ReclaimSharedRewriteLocalnet(); err != nil {
+				return E.Cause(err, "reclaim stale eBPF route_localnet settings")
 			}
 		}
 		if i.udpNat != nil {
@@ -313,8 +319,10 @@ func (i *Inbound) startTCDataPlane(
 	}
 	if err != nil && i.processTracker != nil {
 		trackingErr := err
-		var closeErr error
-		i.processTracker, closeErr = closeProcessTrackerOwner(i.processTracker)
+		tracker := i.processTracker
+		i.setProcessTracker(nil)
+		tracker, closeErr := closeProcessTrackerOwner(tracker)
+		i.setProcessTracker(tracker)
 		if i.processTracker != nil {
 			return nil, nil, E.Errors(trackingErr, E.Cause(closeErr, "cleanup eBPF process tracker"))
 		}
@@ -421,8 +429,20 @@ func (i *Inbound) startProcessTracker() error {
 		i.logger.Debug("eBPF cgroup process tracking unavailable; using userspace process search: ", err)
 		return nil
 	}
-	i.processTracker = tracker
+	i.setProcessTracker(tracker)
 	return nil
+}
+
+// setProcessTracker publishes the tracker to packet handlers before it is
+// available and withdraws it before closing, so concurrent owner lookups never
+// race a plain interface field against lifecycle teardown.
+func (i *Inbound) setProcessTracker(tracker processTrackerOwner) {
+	i.processTracker = tracker
+	if tracker == nil {
+		i.processOwners.Store(nil)
+		return
+	}
+	i.processOwners.Store(&tracker)
 }
 
 func (i *Inbound) processTrackingMode() string {
@@ -451,7 +471,7 @@ func (i *Inbound) startCgroupUDPReleaseReader(backend *commonEBPF.CgroupBackend)
 		for {
 			event, err := backend.ReadUDPRelease()
 			if err != nil {
-				if !errors.Is(err, os.ErrClosed) {
+				if !errors.Is(err, os.ErrClosed) && !errors.Is(err, unix.EOPNOTSUPP) {
 					i.logger.Warn("read cgroup eBPF UDP socket-release event: ", err)
 					i.signalCgroupRecoveryReaderError()
 				}

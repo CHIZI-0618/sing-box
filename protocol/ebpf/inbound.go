@@ -64,6 +64,7 @@ type inboundResources struct {
 	localRoutes                *commonEBPF.LocalRouteSet
 	selfBypass                 *commonEBPF.SelfBypass
 	processTracker             processTrackerOwner
+	processOwners              atomic.Pointer[processTrackerOwner]
 	processTrackerRollback     processTrackerOwner
 	processInfoCache           *processInfoCache
 	listeners                  internalListenerSet
@@ -184,6 +185,7 @@ type Inbound struct {
 	sharedExcludeMAC          []commonEBPF.MACAddress
 	localInitialDestinations  []commonEBPF.CIDRDecision
 	sharedInitialDestinations []commonEBPF.CIDRDecision
+	sharedDestinationPolicy   atomic.Pointer[[]commonEBPF.CIDRDecision]
 	lifecycleAccess           sync.Mutex
 	bypassRuleSetAccess       sync.Mutex
 	localBypassRules          bypassRuleSetState

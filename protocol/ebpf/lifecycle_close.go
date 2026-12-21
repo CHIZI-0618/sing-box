@@ -21,6 +21,11 @@ func (i *Inbound) Close() error {
 }
 
 func (i *Inbound) cleanupStartFailure() error {
+	// startInbound has released lifecycleAccess before returning. Diagnostics
+	// and interface callbacks inspect the resources being torn down under this
+	// lock, just as they do during a regular Close.
+	i.lifecycleAccess.Lock()
+	defer i.lifecycleAccess.Unlock()
 	return i.closeResources()
 }
 
@@ -67,7 +72,10 @@ func (i *Inbound) closeResources() error {
 	}
 	processTrackerErr := error(nil)
 	if i.processTracker != nil {
-		i.processTracker, processTrackerErr = closeProcessTrackerOwner(i.processTracker)
+		tracker := i.processTracker
+		i.setProcessTracker(nil)
+		tracker, processTrackerErr = closeProcessTrackerOwner(tracker)
+		i.setProcessTracker(tracker)
 	}
 	processTrackerRollbackErr := error(nil)
 	if i.processTrackerRollback != nil {
