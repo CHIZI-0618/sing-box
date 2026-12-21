@@ -62,6 +62,8 @@ func (l *Listener) ListenTCP() (net.Listener, error) {
 	}
 	if l.listenOptions.TCPMultiPath {
 		listenConfig.SetMultipathTCP(true)
+	} else if l.disableMultipathTCP {
+		listenConfig.SetMultipathTCP(false)
 	}
 	if l.tproxy {
 		listenConfig.Control = control.Append(listenConfig.Control, func(network, address string, conn syscall.RawConn) error {

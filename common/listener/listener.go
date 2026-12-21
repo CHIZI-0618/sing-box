@@ -41,6 +41,7 @@ type Listener struct {
 	systemProxySOCKS         bool
 	tproxy                   bool
 	socketControl            control.Func
+	disableMultipathTCP      bool
 
 	tcpListener          net.Listener
 	systemProxy          settings.SystemProxy
@@ -70,6 +71,9 @@ type Options struct {
 	SystemProxySOCKS         bool
 	TProxy                   bool
 	SocketControl            control.Func
+	// DisableMultipathTCP forces plain TCP for internal listeners that cannot
+	// benefit from MPTCP, even when the Go runtime defaults listeners to MPTCP.
+	DisableMultipathTCP bool
 }
 
 func New(
@@ -90,6 +94,7 @@ func New(
 		systemProxySOCKS:         options.SystemProxySOCKS,
 		tproxy:                   options.TProxy,
 		socketControl:            options.SocketControl,
+		disableMultipathTCP:      options.DisableMultipathTCP,
 	}
 }
 

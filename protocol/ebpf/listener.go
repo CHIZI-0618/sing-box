@@ -65,6 +65,10 @@ func (i *Inbound) newInternalListenerInNamespace(handler internalListenerHandler
 		DisablePacketOutput: true,
 		DisableLog:          true,
 		SocketControl:       i.socketControl(ipv6Listener),
+		// Intercepted connections are delivered over loopback or the private
+		// link; MPTCP adds no path here and can prevent socket_assign's direct
+		// listener lookup from matching the internal listener.
+		DisableMultipathTCP: true,
 	})
 }
 
@@ -142,15 +146,17 @@ func (s *internalListenerSet) start(
 	}
 	for _, spec := range specs {
 		current := newListener(spec.network, spec.ipv6, s.port)
-		*spec.target = current
 		if err := current.Start(); err != nil {
-			return err
+			return E.Errors(err, common.Close(current))
 		}
 		if len(register) > 0 && register[0] != nil {
 			if err := register[0](current); err != nil {
 				return E.Errors(err, common.Close(current))
 			}
 		}
+		// Publish only a fully started and registered listener. On failure the
+		// caller can retry startup without retaining a closed listener slot.
+		*spec.target = current
 		if spec.network == N.NetworkUDP {
 			batchWriter, created := udpio.NewOOBPacketBatchWriter(current.UDPConn(), spec.ipv6)
 			if created {

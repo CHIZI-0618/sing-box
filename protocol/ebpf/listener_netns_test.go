@@ -85,3 +85,29 @@ func TestInternalListenerNetworkNamespaceCookieRequiresListeners(t *testing.T) {
 		t.Fatal("expected empty listener set to fail")
 	}
 }
+
+func TestInternalListenerRegistrationFailureDoesNotRetainClosedSlot(t *testing.T) {
+	var listeners internalListenerSet
+	wantErr := errors.New("registration failed")
+	err := listeners.start(false, true, true, false, func(network string, _ bool, port uint16) *listener.Listener {
+		return listener.New(listener.Options{
+			Context: context.Background(),
+			Logger:  log.NewNOPFactory().Logger(),
+			Network: []string{network},
+			Listen: option.ListenOptions{
+				Listen:     common.Ptr(badoption.Addr(netip.AddrFrom4([4]byte{127, 0, 0, 1}))),
+				ListenPort: port,
+			},
+			DisablePacketOutput: true,
+			DisableLog:          true,
+		})
+	}, func(*listener.Listener) error {
+		return wantErr
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("start error = %v, want %v", err, wantErr)
+	}
+	if !listeners.isClosed() || listeners.port != 0 {
+		t.Fatal("failed listener registration left a closed listener published")
+	}
+}
