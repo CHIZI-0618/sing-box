@@ -6,6 +6,7 @@ import (
 	"context"
 	"sync"
 
+	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -48,7 +49,11 @@ func (i *Inbound) InterfaceUpdated(ctx context.Context) {
 		return
 	}
 	networkGeneration := i.advanceNetworkGeneration()
-	i.setDefaultInterfaceName(i.currentDefaultInterfaceName())
+	if defaultInterfaceMonitor := i.networkManager.InterfaceMonitor(); defaultInterfaceMonitor != nil {
+		i.defaultInterfaceUpdated(defaultInterfaceMonitor.DefaultInterface(), 0)
+	} else {
+		i.setDefaultInterfaceName("")
+	}
 	i.udpNat.Purge()
 	if err := i.udpReplySockets.reset(); err != nil {
 		i.interfaceWarnings.reconcile.warn(i.logger, "reset TC eBPF UDP reply sockets after network change: ", err)
@@ -188,7 +193,7 @@ func (i *Inbound) startTCInterfaceMonitor() error {
 	state.updates = updates
 	state.networkCallback = networkMonitor.RegisterCallback(i.notifyTCInterfaceUpdate)
 	state.defaultInterfaceCallback = defaultInterfaceMonitor.RegisterCallback(i.defaultInterfaceUpdated)
-	state.defaultInterfaceName = interfaceName(defaultInterfaceMonitor.DefaultInterface())
+	state.defaultInterfaceName = hostDefaultInterfaceName(defaultInterfaceMonitor.DefaultInterface())
 	state.access.Unlock()
 	go i.runTCInterfaceUpdates(monitorContext, updates)
 	if networkOwned {
@@ -248,7 +253,15 @@ func (i *Inbound) stopTCInterfaceMonitor() error {
 }
 
 func (i *Inbound) defaultInterfaceUpdated(defaultInterface *control.Interface, _ int) {
-	i.setDefaultInterfaceName(interfaceName(defaultInterface))
+	name := interfaceName(defaultInterface)
+	if ebpfRuntime.IsTCDeliveryInterface(name) {
+		// A route through the host end of a socket_assign delivery pair leads
+		// into a private namespace. Keep the previous uplink while sing-ebpf
+		// reconciles the address/route on that internal interface.
+		i.notifyTCInterfaceUpdate()
+		return
+	}
+	i.setDefaultInterfaceName(name)
 }
 
 func interfaceName(networkInterface *control.Interface) string {
@@ -263,7 +276,15 @@ func (i *Inbound) currentDefaultInterfaceName() string {
 	if defaultInterfaceMonitor == nil {
 		return ""
 	}
-	return interfaceName(defaultInterfaceMonitor.DefaultInterface())
+	return hostDefaultInterfaceName(defaultInterfaceMonitor.DefaultInterface())
+}
+
+func hostDefaultInterfaceName(networkInterface *control.Interface) string {
+	name := interfaceName(networkInterface)
+	if ebpfRuntime.IsTCDeliveryInterface(name) {
+		return ""
+	}
+	return name
 }
 
 func (i *Inbound) setDefaultInterfaceName(interfaceName string) {
