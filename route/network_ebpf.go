@@ -22,9 +22,10 @@ func (r *NetworkManager) EBPFSelfBypassRegistry() dialer.EBPFSelfBypassRegistry 
 type ebpfSelfBypassState struct {
 	// access serializes the hand-over between the inbound claiming the
 	// tracker and the box closing it while unclaimed.
-	access  sync.Mutex
-	tracker atomic.Pointer[commonEBPF.SelfBypass]
-	claimed bool
+	access            sync.Mutex
+	tracker           atomic.Pointer[commonEBPF.SelfBypass]
+	claimed           bool
+	localSocketAssign atomic.Bool
 }
 
 func (r *NetworkManager) SetEBPFSelfBypass(tracker *commonEBPF.SelfBypass) error {
@@ -73,6 +74,14 @@ func (r *NetworkManager) CloseUnclaimedEBPFSelfBypass() error {
 
 func (r *NetworkManager) EBPFSelfBypass() *commonEBPF.SelfBypass {
 	return r.ebpfSelfBypass.tracker.Load()
+}
+
+func (r *NetworkManager) SetEBPFLocalSocketAssign(enabled bool) {
+	r.ebpfSelfBypass.localSocketAssign.Store(enabled)
+}
+
+func (r *NetworkManager) EBPFLocalSocketAssign() bool {
+	return r.ebpfSelfBypass.localSocketAssign.Load()
 }
 
 func (r *NetworkManager) ClearEBPFSelfBypass(tracker *commonEBPF.SelfBypass) {

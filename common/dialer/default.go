@@ -221,6 +221,9 @@ func NewDefault(ctx context.Context, options option.DialerOptions) (*DefaultDial
 	if bind6.Addr.Unmap().Is4() || bind6.Prefix.Addr().Unmap().Is4() {
 		return nil, E.New("inet6_bind_address requires an IPv6 address or prefix")
 	}
+	if networkManager != nil && !options.BindAddressNoPort && options.NetNs == "" {
+		dialer.Control = appendEBPFOutboundPortReservation(networkManager, dialer.Control, options.Inet4BindAddress == nil, options.Inet6BindAddress == nil)
+	}
 	var sourceAddresses *sourceaddr.Table
 	if bind4.Prefix.IsValid() || bind6.Prefix.IsValid() {
 		if networkManager != nil && options.NetNs == "" {

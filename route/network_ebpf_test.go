@@ -54,6 +54,21 @@ func TestClaimAfterUnclaimedCloseFails(t *testing.T) {
 	}
 }
 
+func TestEBPFLocalSocketAssignState(t *testing.T) {
+	manager := &NetworkManager{}
+	if manager.EBPFLocalSocketAssign() {
+		t.Fatal("socket assignment unexpectedly enabled by default")
+	}
+	manager.SetEBPFLocalSocketAssign(true)
+	if !manager.EBPFLocalSocketAssign() {
+		t.Fatal("socket assignment state was not published")
+	}
+	manager.SetEBPFLocalSocketAssign(false)
+	if manager.EBPFLocalSocketAssign() {
+		t.Fatal("socket assignment state was not cleared")
+	}
+}
+
 // Exactly one side owns the tracker however a claim and the box fallback
 // interleave: a successful claim keeps it open, otherwise the box closes it.
 func TestConcurrentClaimAndUnclaimedClose(t *testing.T) {

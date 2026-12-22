@@ -17,6 +17,10 @@ import (
 
 func appendEBPFSelfBypassDialer(_ adapter.NetworkManager, _ *net.Dialer) {}
 
+func appendEBPFOutboundPortReservation(_ adapter.NetworkManager, controlFunc control.Func, _, _ bool) control.Func {
+	return controlFunc
+}
+
 func (d *DefaultDialer) selfBypassTracker() any { return nil }
 
 func (d *DefaultDialer) dialWithSelfBypass(ctx context.Context, dialer net.Dialer, network, address string) (net.Conn, error) {
