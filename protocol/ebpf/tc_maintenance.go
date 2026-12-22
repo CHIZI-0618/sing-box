@@ -7,6 +7,7 @@ import (
 	"time"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
+	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
 )
 
 const (
@@ -17,7 +18,23 @@ const (
 	tcAssignmentPressureExitPercent  = 50
 	tcAssignmentPressureExitRounds   = 3
 	tcReturnReleaseMinInterval       = time.Second
+	tcReturnReleaseBusyInterval      = 250 * time.Millisecond
+	tcReturnReleaseBusyDenominator   = 4
+	tcAssignmentMaintenanceCooldown  = 2 * time.Second
 )
+
+func tcAssignmentMaintenanceSchedule() ebpfRuntime.MaintenanceSchedule {
+	schedule := dataPlaneMaintenanceSchedule
+	schedule.Cooldown = tcAssignmentMaintenanceCooldown
+	return schedule
+}
+
+func tcReturnReleaseInterval(pending, capacity uint32) time.Duration {
+	if capacity != 0 && pending >= capacity/tcReturnReleaseBusyDenominator {
+		return tcReturnReleaseBusyInterval
+	}
+	return tcReturnReleaseMinInterval
+}
 
 func (i *Inbound) maintainTCAssignments(job *maintenanceJob) {
 	if !job.Ready(time.Now()) {
@@ -37,7 +54,7 @@ func scheduleTCReturnRelease(job *maintenanceJob, now time.Time, releaseDue time
 	}
 	// Released routes have a short grace period. Schedule their reclaim close
 	// to expiry instead of waiting for the much longer normal scan cooldown.
-	job.Schedule(now.Add(max(releaseDue, tcReturnReleaseMinInterval)))
+	job.Schedule(now.Add(releaseDue))
 }
 
 // startTCAssignmentJanitor owns the TC assignment side of the same bounded
@@ -86,7 +103,7 @@ func (i *Inbound) runTCAssignmentJanitor(ctx context.Context, done chan<- struct
 	defer close(done)
 	ticker := time.NewTicker(dataPlaneMaintenanceSchedule.Watchdog)
 	defer ticker.Stop()
-	job := newMaintenanceJob(dataPlaneMaintenanceSchedule)
+	job := newMaintenanceJob(tcAssignmentMaintenanceSchedule())
 	for {
 		// Leave one wake queued during a cooldown/continuation instead of
 		// waking this goroutine and resetting its timer for every UDP packet.
@@ -127,7 +144,7 @@ func (i *Inbound) sweepTCAssignmentMaintenance() (bool, time.Duration, error) {
 	}
 	var releaseDue time.Duration
 	if result.ReleasedPending != 0 {
-		releaseDue = max(result.ReleasedDue, time.Nanosecond)
+		releaseDue = max(result.ReleasedDue, tcReturnReleaseInterval(result.ReleasedPending, result.Usage.Capacity))
 	}
 	if !result.Complete || !result.UsageKnown || !result.ReturnUsageKnown {
 		return false, releaseDue, nil

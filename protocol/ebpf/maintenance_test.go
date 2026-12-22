@@ -51,9 +51,9 @@ func TestTCReturnReleaseSchedulesEarlierThanNormalCooldown(t *testing.T) {
 		Cooldown: 30 * time.Second,
 	})
 	job.Finish(now, true, false, nil)
-	scheduleTCReturnRelease(job, now, time.Millisecond)
+	scheduleTCReturnRelease(job, now, tcReturnReleaseInterval(1, 100))
 	if job.Ready(now.Add(500 * time.Millisecond)) {
-		t.Fatal("minimum release interval was not enforced")
+		t.Fatal("release interval became eligible too early")
 	}
 	if !job.Ready(now.Add(2 * time.Second)) {
 		t.Fatal("minimum release deadline did not become eligible")
@@ -67,6 +67,23 @@ func TestTCAssignmentPartialUsageIsNotPressureEvidence(t *testing.T) {
 		t.Fatalf("empty/unknown usage changed pressure state: active=%v rounds=%d entered=%v exited=%v", active, rounds, entered, exited)
 	}
 }
+
+func TestReleasedReturnRoutesAreReclaimedInTime(t *testing.T) {
+	const capacity = 32768
+	if first := tcAssignmentMaintenanceSchedule().Cooldown; first > 2*time.Second {
+		t.Fatalf("the first pass over released return routes waits %s", first)
+	}
+	if interval := tcReturnReleaseInterval(1, capacity); interval != tcReturnReleaseMinInterval {
+		t.Fatalf("few released routes cost a pass every %s", interval)
+	}
+	if interval := tcReturnReleaseInterval(capacity/4, capacity); interval != tcReturnReleaseBusyInterval {
+		t.Fatalf("many released routes wait %s", interval)
+	}
+	if interval := tcReturnReleaseInterval(1, 0); interval != tcReturnReleaseMinInterval {
+		t.Fatalf("an unknown capacity reads as pressure: %s", interval)
+	}
+}
+
 func TestTCSweepReportsIndependentMapValidity(t *testing.T) {
 	i := &Inbound{}
 	i.recordTCAssignmentSweep(commonEBPF.TCFlowSweepResult{
