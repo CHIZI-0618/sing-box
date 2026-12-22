@@ -7,6 +7,8 @@ After=network.target nss-lookup.target network-online.target
 StateDirectory=sing-box-%i
 ExecStart=/usr/bin/sing-box -D /var/lib/sing-box-%i -c /etc/sing-box/%i.json run
 ExecReload=/bin/kill -HUP $MAINPID
+# Reclaim eBPF state left behind after a crash; active shared owners are skipped.
+ExecStopPost=-/usr/bin/sing-box tools ebpf reclaim
 Restart=on-failure
 RestartSec=10s
 LimitNOFILE=infinity
