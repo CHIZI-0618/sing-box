@@ -4,7 +4,7 @@ go 1.26.11
 
 require (
 	filippo.io/age v1.3.1
-	github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.7.0.20261223174611-944002fbf907
+	github.com/CHIZI-0618/sing-ebpf v0.1.0-beta.7.0.20261223183959-57b271b3ef80
 	github.com/caddyserver/certmagic v0.25.3-0.20260421143802-60d9d8b415d6
 	github.com/caddyserver/zerossl v0.1.5
 	github.com/coder/websocket v1.8.15
