@@ -44,11 +44,8 @@ func TestUDPDirectBindingCleanupRetainsAssignmentIdentity(t *testing.T) {
 		Path:           commonEBPF.TCPathShared,
 		SourceMACValid: 1,
 	}
-	table.setDirectAssignmentBinding(key, destination, net.HardwareAddr{2, 0, 0, 0, 0, 1}, 17, expected)
-	state, loaded := table.load(key)
-	if !loaded {
-		t.Fatal("client state was not created")
-	}
+	state := table.loadOrCreate(key)
+	state.bindings.set(destination, udpRedirectBinding{tcAssignmentKeyInterfaceIndex: 17, tcAssignmentKeyValid: true, tcAssignment: expected})
 	cleanup := table.deleteWithCleanup(key, state)
 	if len(cleanup.tcAssignments) != 1 {
 		t.Fatalf("assignment cleanup count = %d, want 1", len(cleanup.tcAssignments))

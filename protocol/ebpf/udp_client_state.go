@@ -3,6 +3,7 @@
 package ebpf
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"net/netip"
@@ -278,57 +279,90 @@ func (t *udpClientTable) setDirectBinding(
 	state.bindings.set(destination, udpRedirectBinding{})
 }
 
-func (t *udpClientTable) setDirectAssignmentBinding(
-	key udpSessionKey,
-	destination netip.AddrPort,
-	sourceMAC net.HardwareAddr,
-	assignmentKeyInterfaceIndex uint32,
+// Match the current publication, including its owner and network generation.
+// A kernel activity refresh changes only LastSeenNS. The route may already
+// have been released when the tuple is reused, so always check the live state.
+func (b *udpRedirectBinding) matchesTCAssignment(index uint32, assignment commonEBPF.TCAssignment) bool {
+	if b.replyAlias || !b.tcAssignmentKeyValid || b.tcAssignmentKeyInterfaceIndex != index {
+		return false
+	}
+	current := b.tcAssignment
+	current.LastSeenNS, assignment.LastSeenNS = 0, 0
+	return current == assignment
+}
+
+// Serialize binding replacement with close, NAT ownership transfer and reply
+// alias creation. Interleaved flows reuse their existing pin without taking
+// a second table lock or publishing the same binding again.
+func (s *udpClientState) bindTCAssignment(
+	backend *commonEBPF.TCBackend,
+	client, destination netip.AddrPort,
+	index uint32,
 	assignment commonEBPF.TCAssignment,
-) {
-	state := t.loadOrCreate(key)
-	state.access.Lock()
-	defer state.access.Unlock()
-	if len(sourceMAC) > 0 {
-		state.sourceMAC = append(state.sourceMAC[:0], sourceMAC...)
+) error {
+	s.access.RLock()
+	previous, found := s.bindings.get(destination)
+	hit := !s.closed && found && previous.tcReturn.IsValid() && previous.matchesTCAssignment(index, assignment)
+	if hit && assignment.Path == commonEBPF.TCPathShared && assignment.SourceMACValid != 0 {
+		hit = bytes.Equal(s.sourceMAC, assignment.SourceMAC[:])
 	}
-	state.socketCookie = assignment.SocketCookie
-	previous, _ := state.bindings.get(destination)
+	s.access.RUnlock()
+	if hit {
+		return nil
+	}
+	return s.replaceTCAssignment(backend, client, destination, index, assignment)
+}
+
+func (s *udpClientState) replaceTCAssignment(
+	backend *commonEBPF.TCBackend,
+	client, destination netip.AddrPort,
+	index uint32,
+	assignment commonEBPF.TCAssignment,
+) error {
+	s.access.Lock()
+	defer s.access.Unlock()
+	if s.closed {
+		return E.New("TC UDP session is closed")
+	}
+	previous, _ := s.bindings.get(destination)
+	if previous.tcReturn.IsValid() && previous.matchesTCAssignment(index, assignment) {
+		if assignment.Path == commonEBPF.TCPathShared && assignment.SourceMACValid != 0 {
+			s.sourceMAC = append(s.sourceMAC[:0], assignment.SourceMAC[:]...)
+		}
+		return nil
+	}
+	// A delayed batch must not overwrite a newer publication. Generations
+	// are opaque, so only resolve conflicts against the authoritative map.
+	if previous.tcAssignmentKeyValid {
+		current, err := backend.LookupAssignment(commonEBPF.ProtocolUDP, client, destination, index, false)
+		if err != nil {
+			return err
+		}
+		current.LastSeenNS = assignment.LastSeenNS
+		if current != assignment {
+			return commonEBPF.ErrTCAssignmentStale
+		}
+	}
+	handle, err := backend.AcquireReturnRoute(commonEBPF.ProtocolUDP, client, destination)
+	if err != nil {
+		return err
+	}
+	// Acquire first. A republished assignment may still use the same route.
+	previous.tcReturn.Release()
 	if previous.replyAlias {
-		state.replyAliasCount--
+		s.replyAliasCount--
 	}
-	state.bindings.set(destination, udpRedirectBinding{
-		tcReturn:                      previous.tcReturn,
-		tcAssignmentKeyInterfaceIndex: assignmentKeyInterfaceIndex,
+	if assignment.Path == commonEBPF.TCPathShared && assignment.SourceMACValid != 0 {
+		s.sourceMAC = append(s.sourceMAC[:0], assignment.SourceMAC[:]...)
+	}
+	s.socketCookie = assignment.SocketCookie
+	s.bindings.set(destination, udpRedirectBinding{
+		tcReturn:                      handle,
+		tcAssignmentKeyInterfaceIndex: index,
 		tcAssignmentKeyValid:          true,
 		tcAssignment:                  assignment,
 	})
-}
-
-// hasDirectAssignmentBinding verifies that a batch-local fast path still owns
-// the same assignment incarnation and has retained its return route. It keeps
-// the optimization safe when a session is closed concurrently between two
-// datagrams in one receive batch.
-func (t *udpClientTable) hasDirectAssignmentBinding(
-	key udpSessionKey,
-	destination netip.AddrPort,
-	assignment commonEBPF.TCAssignment,
-) bool {
-	state, loaded := t.load(key)
-	if !loaded {
-		return false
-	}
-	state.access.RLock()
-	defer state.access.RUnlock()
-	if state.closed {
-		return false
-	}
-	binding, loaded := state.bindings.get(destination)
-	if !loaded || !binding.tcAssignmentKeyValid || !binding.tcReturn.IsValid() {
-		return false
-	}
-	current := binding.tcAssignment
-	current.LastSeenNS, assignment.LastSeenNS = 0, 0
-	return current == assignment
+	return nil
 }
 
 func (t *udpClientTable) setDirectReplyBinding(
@@ -401,30 +435,6 @@ func (t *udpClientTable) retireState(key udpSessionKey, expected *udpClientState
 	}
 	t.redirectAccess.Unlock()
 	return udpSessionCleanup{cgroupRedirects: redirects, tcAssignments: assignments, tcReturns: returns}
-}
-
-// Retain once per destination, never once per packet. Taking the state lock
-// also serializes this acquisition with session close and reply-alias creation.
-func (s *udpClientState) retainTCReturn(backend *commonEBPF.TCBackend, client, destination netip.AddrPort) error {
-	s.access.Lock()
-	defer s.access.Unlock()
-	if s.closed {
-		return E.New("TC UDP session is closed")
-	}
-	binding, loaded := s.bindings.get(destination)
-	if !loaded {
-		return E.New("TC UDP assignment binding is missing")
-	}
-	if binding.tcReturn.IsValid() {
-		return nil
-	}
-	handle, err := backend.AcquireReturnRoute(commonEBPF.ProtocolUDP, client, destination)
-	if err != nil {
-		return err
-	}
-	binding.tcReturn = handle
-	s.bindings.set(destination, binding)
-	return nil
 }
 
 func (s *udpClientState) retainTCReplyReturn(backend *commonEBPF.TCBackend, destination netip.AddrPort) error {

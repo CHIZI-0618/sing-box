@@ -5,6 +5,7 @@ package ebpf
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -256,7 +257,14 @@ func (p *ingressProbe) run(t testing.TB, clients []*net.UDPConn, dest netip.Addr
 		for j := base; j < end; j++ {
 			binary.BigEndian.PutUint32(data, uint32(j))
 			sent[j] = time.Now()
-			if _, err := clients[j%len(clients)].WriteToUDPAddrPort(data, netip.AddrPortFrom(dest, uint16(9000+j%ports))); err != nil {
+			client := clients[j%len(clients)]
+			var err error
+			if client.RemoteAddr() == nil {
+				_, err = client.WriteToUDPAddrPort(data, netip.AddrPortFrom(dest, uint16(9000+j%ports)))
+			} else {
+				_, err = client.Write(data)
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -311,7 +319,11 @@ func TestTCUDPIngress(t *testing.T) {
 				for _, flows := range []int{1, 32} {
 					p.run(t, clients[:flows], dest, 1, 512, 2048)
 				}
-				t.Logf("listener=%+v nat=%+v", p.inbound.tcListeners.udpReadDiagnostics("tc"), p.inbound.udpNat.diagnostics())
+				stats := p.inbound.udpNat.diagnostics()
+				if stats.QueueDrops != 0 || stats.QueueBytes != 0 || stats.CreatedSessions != 128 || stats.WritePackets != 4096 {
+					t.Fatalf("unexpected NAT totals: %+v", stats)
+				}
+				t.Logf("listener=%+v nat=%+v", p.inbound.tcListeners.udpReadDiagnostics("tc"), stats)
 			})
 		}
 	}
@@ -336,17 +348,19 @@ func TestTCUDPIdle(t *testing.T) {
 			}
 			deadline := time.NewTimer(duration)
 			defer deadline.Stop()
-			tick := time.NewTicker(115 * time.Second)
-			defer tick.Stop()
+			var keepalive <-chan time.Time
+			if mode == "keepalive" {
+				tick := time.NewTicker(15 * time.Second)
+				defer tick.Stop()
+				keepalive = tick.C
+			}
 			for {
 				select {
 				case <-deadline.C:
 					t.Logf("elapsed=%s runs=%d scanned=%d removed=%d return_scanned=%d return_removed=%d partial=%d sessions=%d", duration, i.tcAssignmentSweepRuns.Load(), i.tcAssignmentSweepScanned.Load(), i.tcAssignmentSweepRemoved.Load(), i.tcReturnSweepScanned.Load(), i.tcReturnSweepRemoved.Load(), i.tcAssignmentSweepPartial.Load(), i.udpNat.diagnostics().ActiveSessions)
 					return
-				case <-tick.C:
-					if mode == "keepalive" {
-						p.run(t, clients[:1], dest, 1, 64, 1)
-					}
+				case <-keepalive:
+					p.run(t, clients[:1], dest, 1, 64, 1)
 				}
 			}
 		})
@@ -370,17 +384,77 @@ func BenchmarkTCUDPPrepare(b *testing.B) {
 	for _, n := range []int{1, 2, 4, 8, 32, 128} {
 		b.Run(fmt.Sprintf("flows=%d", n), func(b *testing.B) {
 			b.ReportAllocs()
-			var cache tcPacketBatchCache
 			j := 0
 			for b.Loop() {
-				if j%32 == 0 {
-					cache = tcPacketBatchCache{}
-				}
-				if _, _, ok := p.inbound.prepareTCPacketWithCache(backend, oob, sources[j%n], false, &cache); !ok {
+				if _, _, ok := p.inbound.prepareTCPacket(backend, oob, sources[j%n], false); !ok {
 					b.Fatal("missing live binding")
 				}
 				j++
 			}
 		})
+	}
+}
+
+func TestTCUDPBindingRepublication(t *testing.T) {
+	p, clients, dest := setupIngress(t, false, false, 1)
+	p.echo.Store(true)
+	p.run(t, clients, dest, 1, 64, 1)
+	i := p.inbound
+	backend := i.tcBackend()
+	source := clients[0].LocalAddr().(*net.UDPAddr).AddrPort()
+	target := netip.AddrPortFrom(dest, 9000)
+	old, err := backend.LookupAssignment(commonEBPF.ProtocolUDP, source, target, 0, false)
+	ingressCheck(t, err)
+	key := udpSessionKey{Source: source, Scope: udpSessionScopeLocalTC, SocketCookie: old.SocketCookie, InterfaceIndex: old.InterfaceIndex}
+	state, ok := i.udpClientTable.load(key)
+	if !ok {
+		t.Fatal("missing session")
+	}
+	// Install an alias, then receive a packet with that real destination.
+	alias := netip.AddrPortFrom(dest, 9001)
+	if !i.udpClientTable.setDirectReplyBinding(key, state, alias) {
+		t.Fatal("create reply alias")
+	}
+	p.run(t, clients, dest, 2, 64, 2)
+	if binding, ok := state.redirectBinding(alias); !ok || binding.replyAlias || !binding.tcReturn.IsValid() {
+		t.Fatal("reply alias did not become a retained assignment")
+	}
+	released, err := backend.RemoveAssignmentIfMatch(commonEBPF.ProtocolUDP, source, target, 0, old)
+	ingressCheck(t, err)
+	if !released {
+		t.Fatal("failed to retire original assignment")
+	}
+	p.run(t, clients, dest, 1, 64, 1)
+	next, ok := state.redirectBinding(target)
+	if !ok || next.tcAssignment.Generation == old.Generation || !next.tcReturn.IsValid() {
+		t.Fatal("republished assignment not retained")
+	}
+	if err = state.bindTCAssignment(backend, source, target, 0, old); !errors.Is(err, commonEBPF.ErrTCAssignmentStale) {
+		t.Fatalf("delayed assignment: %v", err)
+	}
+	current, _ := state.redirectBinding(target)
+	if current.tcAssignment != next.tcAssignment || current.tcReturn != next.tcReturn {
+		t.Fatal("delayed assignment replaced current binding")
+	}
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		close(started)
+		for range 256 {
+			if err := state.bindTCAssignment(backend, source, target, 0, next.tcAssignment); err != nil {
+				return
+			}
+		}
+	}()
+	<-started
+	i.udpNat.Purge()
+	<-done
+	if err = state.bindTCAssignment(backend, source, target, 0, old); err == nil {
+		t.Fatal("closed state acquired a route")
+	}
+	p.run(t, clients, dest, 1, 64, 1)
+	if replacement, ok := i.udpClientTable.load(key); !ok || replacement == state {
+		t.Fatal("old session reused after purge")
 	}
 }

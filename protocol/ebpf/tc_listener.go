@@ -42,7 +42,7 @@ func (h tcListenerHandler) NewOOBPacketBatch(buffers []*buf.Buffer, oobs [][]byt
 	groupStart := 0
 	var groupKey udpSessionKey
 	var groupSource M.Socksaddr
-	var cache tcPacketBatchCache
+
 	flush := func() {
 		if groupStart == writeIndex {
 			return
@@ -58,9 +58,8 @@ func (h tcListenerHandler) NewOOBPacketBatch(buffers []*buf.Buffer, oobs [][]byt
 	}
 	for readIndex, buffer := range buffers {
 		source := sources[readIndex]
-		key, destination, loaded := h.inbound.prepareTCPacketWithCache(backend, oobs[readIndex], source, false, &cache)
+		key, destination, loaded := h.inbound.prepareTCPacket(backend, oobs[readIndex], source, false)
 		if !loaded {
-			cache.valid = false
 			buffer.Release()
 			buffers[readIndex] = nil
 			continue
