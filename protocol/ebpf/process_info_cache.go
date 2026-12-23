@@ -37,9 +37,10 @@ type processInfoLookup struct {
 }
 
 type processInfoCache struct {
-	access   sync.Mutex
-	entries  map[processInfoCacheKey]processInfoCacheEntry
-	inFlight map[processInfoCacheKey]*processInfoLookup
+	access     sync.Mutex
+	nextExpiry time.Time
+	entries    map[processInfoCacheKey]processInfoCacheEntry
+	inFlight   map[processInfoCacheKey]*processInfoLookup
 }
 
 func newProcessInfoCache() *processInfoCache {
@@ -80,9 +81,16 @@ func (c *processInfoCache) store(key processInfoCacheKey, info *adapter.Connecti
 }
 
 func (c *processInfoCache) storeLocked(key processInfoCacheKey, info *adapter.ConnectionOwner, err error, now time.Time) {
-	for cachedKey, entry := range c.entries {
-		if !now.Before(entry.expiresAt) {
-			delete(c.entries, cachedKey)
+	// Only scan when an entry could have expired. Replacement and
+	// eviction can leave an early hint, but never postpone expiration.
+	if !c.nextExpiry.IsZero() && !now.Before(c.nextExpiry) {
+		c.nextExpiry = time.Time{}
+		for cachedKey, entry := range c.entries {
+			if !now.Before(entry.expiresAt) {
+				delete(c.entries, cachedKey)
+			} else if c.nextExpiry.IsZero() || entry.expiresAt.Before(c.nextExpiry) {
+				c.nextExpiry = entry.expiresAt
+			}
 		}
 	}
 	if _, loaded := c.entries[key]; !loaded && len(c.entries) >= processInfoCacheCapacity {
@@ -98,7 +106,11 @@ func (c *processInfoCache) storeLocked(key processInfoCacheKey, info *adapter.Co
 	if err != nil {
 		lifetime = processInfoNegativeCacheLifetime
 	}
-	c.entries[key] = processInfoCacheEntry{info: info, err: err, expiresAt: now.Add(lifetime)}
+	expires := now.Add(lifetime)
+	if c.nextExpiry.IsZero() || expires.Before(c.nextExpiry) {
+		c.nextExpiry = expires
+	}
+	c.entries[key] = processInfoCacheEntry{info: info, err: err, expiresAt: expires}
 }
 
 // loadOrResolve combines concurrent misses for one process. The bool result is

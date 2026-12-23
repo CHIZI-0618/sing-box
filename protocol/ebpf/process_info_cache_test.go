@@ -154,3 +154,33 @@ func TestProcessInfoCacheCombinesConcurrentMisses(t *testing.T) {
 		t.Fatalf("performed result reported %d times, want 1", performedCount)
 	}
 }
+
+// A negative lookup can expire before older positive entries. Replacing
+// that lookup must not cause its successor to be evicted at the old deadline.
+func TestProcessInfoCacheExpiryOrder(t *testing.T) {
+	c := newProcessInfoCache()
+	start := time.Unix(100, 0)
+	positive := processInfoCacheKey{processID: 1}
+	negative := processInfoCacheKey{processID: 2}
+	replaced := processInfoCacheKey{processID: 3}
+	info := &adapter.ConnectionOwner{}
+	c.store(positive, info, nil, start)
+	c.store(replaced, info, errors.New("unavailable"), start)
+	c.store(negative, info, errors.New("unavailable"), start.Add(time.Millisecond))
+	c.store(replaced, info, nil, start.Add(2*time.Millisecond))
+	c.store(processInfoCacheKey{processID: 4}, info, nil, start.Add(processInfoNegativeCacheLifetime))
+	if len(c.entries) != 4 {
+		t.Fatal("entry removed at superseded deadline")
+	}
+	c.store(processInfoCacheKey{processID: 5}, info, nil, start.Add(processInfoNegativeCacheLifetime+time.Millisecond))
+	if _, ok := c.entries[negative]; ok || len(c.entries) != 4 {
+		t.Fatal("negative cache deadline missed")
+	}
+	c.store(processInfoCacheKey{processID: 6}, info, nil, start.Add(processInfoCacheLifetime))
+	if _, ok := c.entries[positive]; ok {
+		t.Fatal("positive cache deadline missed")
+	}
+	if got, err, ok := c.load(replaced, start.Add(processInfoCacheLifetime)); !ok || err != nil || got != info {
+		t.Fatal("replacement expired early")
+	}
+}
