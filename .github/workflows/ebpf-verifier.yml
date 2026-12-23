@@ -90,6 +90,15 @@ jobs:
               -tags with_ebpf \
               ./protocol/ebpf 2>&1 | tee verifier.log
 
+      - name: Check UDP assignment lifecycle in isolated namespaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -c -race -tags with_ebpf,ebpf_integration -o "$RUNNER_TEMP/ebpf.test" ./protocol/ebpf
+          sudo env SING_EBPF_INTEGRATION=1 unshare -n "$RUNNER_TEMP/ebpf.test" \
+            -test.v -test.run '^TestTCUDP(BindingRepublication|NetworkHandover|ConnectedPortReuse)$' \
+            2>&1 | tee -a verifier.log
+
       - name: Upload verifier log
         if: always()
         uses: actions/upload-artifact@v7.0.2
