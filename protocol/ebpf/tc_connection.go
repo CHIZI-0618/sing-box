@@ -51,11 +51,17 @@ func (i *Inbound) newTCConnection(
 	}
 	onClose = N.AppendClose(onClose, N.OnceClose(func(error) { returnHandle.Release() }))
 	metadata = i.routeMetadata(metadata, M.SocksaddrFromNetIP(source), M.SocksaddrFromNetIP(destination))
+	i.applyTCPAssignment(&metadata, &assignment)
+	i.router.RouteConnectionEx(ctx, conn, metadata, onClose)
+}
+
+func (i *Inbound) applyTCPAssignment(metadata *adapter.InboundContext, assignment *commonEBPF.TCAssignment) {
 	metadata.ProcessInfo = i.lookupProcessInfo(assignment.SocketCookie)
 	if assignment.Path == commonEBPF.TCPathShared && assignment.SourceMACValid != 0 {
-		metadata.SourceMACAddress = net.HardwareAddr(assignment.SourceMAC[:])
+		// Retain just the six address bytes. A slice of the assignment
+		// makes the entire record escape even for local TCP connections.
+		metadata.SourceMACAddress = append(net.HardwareAddr(nil), assignment.SourceMAC[:]...)
 	}
-	i.router.RouteConnectionEx(ctx, conn, metadata, onClose)
 }
 
 func (i *Inbound) newTCPacket(
