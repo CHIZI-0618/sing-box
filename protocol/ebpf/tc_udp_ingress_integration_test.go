@@ -21,6 +21,7 @@ import (
 	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing/common/buf"
+	"github.com/sagernet/sing/common/control"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
@@ -457,4 +458,92 @@ func TestTCUDPBindingRepublication(t *testing.T) {
 	if replacement, ok := i.udpClientTable.load(key); !ok || replacement == state {
 		t.Fatal("old session reused after purge")
 	}
+}
+
+// Simulate handover entirely in the test namespace. Keep the client fd and
+// tuple across the switch so an old assignment cannot pass as a new session.
+func TestTCUDPNetworkHandover(t *testing.T) {
+	p, clients, dest := setupIngress(t, false, false, 1)
+	i := p.inbound
+	monitor := &testDefaultInterfaceMonitor{current: &control.Interface{Name: "sbin0"}}
+	i.networkManager = &testInterfaceNetworkManager{defaultMonitor: monitor}
+	i.ensureNetworkGeneration()
+	p.echo.Store(true)
+	p.run(t, clients, dest, 1, 64, 1)
+	source := clients[0].LocalAddr().(*net.UDPAddr).AddrPort()
+	target := netip.AddrPortFrom(dest, 9000)
+	lookup := func() (commonEBPF.TCAssignment, error) {
+		return i.tcBackend().LookupAssignment(commonEBPF.ProtocolUDP, source, target, 0, false)
+	}
+	first, err := lookup()
+	ingressCheck(t, err)
+	link, err := netlink.LinkByName("sbin0")
+	ingressCheck(t, err)
+	ingressCheck(t, netlink.LinkSetMTU(link, 1400))
+	plane := i.tcDataPlaneInstance()
+	rule := netlink.NewRule()
+	rule.Family = unix.AF_INET
+	rule.Priority = 12000
+	rule.Table = 200
+	ingressCheck(t, netlink.RuleAdd(rule))
+	i.notifyTCInterfaceUpdate()
+	ingressCheck(t, netlink.RuleDel(rule))
+	// Duplicate notifications, a rule-only change and a transient missing
+	// default network do not independently own the generation boundary.
+	for _, current := range []*control.Interface{monitor.current, monitor.current, nil, {Name: "sbin0", Index: link.Attrs().Index, MTU: 1400}} {
+		i.defaultInterfaceUpdated(current, 0)
+		i.notifyTCInterfaceUpdate()
+	}
+	ingressCheck(t, plane.Reconcile("sbin0", nil, nil))
+	if i.currentNetworkGeneration() != 1 || i.udpNat.diagnostics().ActiveSessions != 1 {
+		t.Fatal("raw topology notifications retired an active session")
+	}
+	p.run(t, clients, dest, 1, 64, 1)
+	i.InterfaceUpdated(context.Background())
+	if i.currentNetworkGeneration() != 2 || i.udpNat.diagnostics().ActiveSessions != 0 || i.pendingTCNetworkGenerationValue() != 0 {
+		t.Fatal("network generation was not applied")
+	}
+	if _, err = lookup(); !errors.Is(err, commonEBPF.ErrTCAssignmentStale) && !errors.Is(err, commonEBPF.ErrTCAssignmentNotFound) {
+		t.Fatalf("unexpected old assignment lookup after handover: %v", err)
+	}
+	p.run(t, clients, dest, 1, 64, 1)
+	second, err := lookup()
+	ingressCheck(t, err)
+	if first.SocketCookie == 0 || second.SocketCookie != first.SocketCookie || second.NetworkGeneration != 2 || second.Generation == first.Generation {
+		t.Fatalf("invalid transition: %+v -> %+v", first, second)
+	}
+	if removed, err := i.tcBackend().RemoveAssignmentIfMatch(commonEBPF.ProtocolUDP, source, target, 0, first); err != nil || removed {
+		t.Fatalf("old cleanup matched new assignment: removed=%v err=%v", removed, err)
+	}
+	p.run(t, clients, dest, 1, 64, 1)
+}
+
+// A new connected socket may reuse the local endpoint before the old NAT
+// session is retired. Its cookie must keep both owners independent.
+func TestTCUDPConnectedPortReuse(t *testing.T) {
+	p, clients, dest := setupIngress(t, false, false, 1)
+	p.echo.Store(true)
+	p.run(t, clients, dest, 1, 64, 1)
+	local := clients[0].LocalAddr().(*net.UDPAddr)
+	remote := net.UDPAddrFromAddrPort(netip.AddrPortFrom(dest, 9000))
+	backend := p.inbound.tcBackend()
+	lookup := func() commonEBPF.TCAssignment {
+		value, err := backend.LookupAssignment(commonEBPF.ProtocolUDP, local.AddrPort(), remote.AddrPort(), 0, false)
+		ingressCheck(t, err)
+		return value
+	}
+	previous := lookup()
+	ingressCheck(t, clients[0].Close())
+	connected, err := net.DialUDP("udp4", local, remote)
+	ingressCheck(t, err)
+	defer connected.Close()
+	p.run(t, []*net.UDPConn{connected}, dest, 1, 64, 1)
+	current := lookup()
+	if current.SocketCookie == 0 || previous.SocketCookie == current.SocketCookie || previous.Generation == current.Generation || p.inbound.udpNat.diagnostics().ActiveSessions != 2 {
+		t.Fatalf("reused stale socket identity: %+v -> %+v", previous, current)
+	}
+	if removed, err := backend.RemoveAssignmentIfMatch(commonEBPF.ProtocolUDP, local.AddrPort(), remote.AddrPort(), 0, previous); err != nil || removed {
+		t.Fatalf("old cleanup affected replacement: removed=%v err=%v", removed, err)
+	}
+	p.run(t, []*net.UDPConn{connected}, dest, 1, 64, 1)
 }

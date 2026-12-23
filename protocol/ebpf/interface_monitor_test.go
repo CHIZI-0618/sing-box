@@ -372,3 +372,38 @@ func (m *testDefaultInterfaceMonitor) emit(networkInterface *control.Interface) 
 		callback(networkInterface, 0)
 	}
 }
+
+func TestTCHandoverSupersedesFailedGeneration(t *testing.T) {
+	monitor := &testDefaultInterfaceMonitor{current: &control.Interface{Name: "wlan0", Index: 8, MTU: 1500}}
+	updates := make(chan struct{}, 1)
+	plane := &testTCRuntime{setNetworkGeneration: func(g uint32) error {
+		if g == 2 {
+			return errors.New("transient generation failure")
+		}
+		return nil
+	}}
+	inbound := &Inbound{
+		logger:         logger.NOP(),
+		networkManager: &testInterfaceNetworkManager{defaultMonitor: monitor, finder: control.NewDefaultInterfaceFinder()},
+		inboundWorkers: inboundWorkers{interfaceMonitor: tcInterfaceMonitor{network: &testNetworkUpdateMonitor{}, updates: updates}},
+	}
+	inbound.setTCDataPlane(plane)
+	inbound.InterfaceUpdated(context.Background())
+	if inbound.pendingTCNetworkGenerationValue() != 2 {
+		t.Fatal("failed generation was not queued")
+	}
+	// Resume before the pending retry. A recreated interface can have the
+	// same name but a new index and MTU.
+	monitor.current = &control.Interface{Name: "wlan0", Index: 21, MTU: 1400}
+	inbound.defaultInterfaceUpdated(nil, 0)
+	inbound.defaultInterfaceUpdated(monitor.current, 0)
+	inbound.InterfaceUpdated(context.Background())
+	if inbound.pendingTCNetworkGenerationValue() != 0 || len(updates) != 1 {
+		t.Fatal("latest generation did not supersede queued retry")
+	}
+	<-updates
+	inbound.updateTCInterfaces(context.Background())
+	if !slices.Equal(plane.networkGenerations, []uint32{2, 3}) {
+		t.Fatalf("replayed stale generation: %v", plane.networkGenerations)
+	}
+}
