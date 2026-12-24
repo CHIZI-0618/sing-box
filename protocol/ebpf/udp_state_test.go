@@ -347,3 +347,63 @@ func TestUDPClientTableShardsSpreadAcrossClientAddress(t *testing.T) {
 		)
 	}
 }
+
+func TestUDPClientTableInitialBindFailureCleansUpUnownedState(t *testing.T) {
+	var table udpClientTable
+	var closedBackend commonEBPF.TCBackend
+	client := netip.MustParseAddrPort("192.0.2.25:53001")
+	destination := netip.MustParseAddrPort("1.1.1.1:53")
+	key := udpSessionKey{
+		Source:         client,
+		Scope:          udpSessionScopeLocalTC,
+		SocketCookie:   9001,
+		InterfaceIndex: 2,
+	}
+
+	// 1. Initial bind failure on a brand-new key must not leave an unowned empty state behind.
+	err := table.bindTCAssignment(key, &closedBackend, client, destination, 0, commonEBPF.TCAssignment{
+		SocketCookie:   9001,
+		InterfaceIndex: 2,
+	})
+	if err == nil {
+		t.Fatal("expected bindTCAssignment on zero/closed TCBackend to fail")
+	}
+	if _, loaded := table.load(key); loaded || table.count() != 0 {
+		t.Fatalf("unowned empty state leaked after initial bind failure: count=%d", table.count())
+	}
+
+	// 2. Once a session already owns a binding, a subsequent failed bind must preserve existing state.
+	table.setDirectBinding(key, destination, nil, 9001)
+	existing, loaded := table.load(key)
+	if !loaded {
+		t.Fatal("expected existing direct binding state")
+	}
+	otherDestination := netip.MustParseAddrPort("8.8.8.8:53")
+	if err = table.bindTCAssignment(key, &closedBackend, client, otherDestination, 0, commonEBPF.TCAssignment{
+		SocketCookie:   9001,
+		InterfaceIndex: 2,
+	}); err == nil {
+		t.Fatal("expected bindTCAssignment on second destination with closed TCBackend to fail")
+	}
+	current, loaded := table.load(key)
+	if !loaded || current != existing || table.count() != 1 {
+		t.Fatalf("existing bound session was unexpectedly evicted: loaded=%v count=%d", loaded, table.count())
+	}
+	if _, hasOriginal := current.redirectBinding(destination); !hasOriginal {
+		t.Fatal("original binding was lost after failed secondary bind")
+	}
+	table.deleteWithCleanup(key, current)
+
+	// 3. A NAT-claimed session without bindings must also not be evicted by deleteIfUnownedEmpty.
+	claimed := table.claimNATState(key)
+	if err = table.bindTCAssignment(key, &closedBackend, client, destination, 0, commonEBPF.TCAssignment{
+		SocketCookie:   9001,
+		InterfaceIndex: 2,
+	}); err == nil {
+		t.Fatal("expected bindTCAssignment on claimed session with closed TCBackend to fail")
+	}
+	if afterClaim, ok := table.load(key); !ok || afterClaim != claimed {
+		t.Fatal("NAT-claimed session was unexpectedly evicted by bind failure cleanup")
+	}
+	table.deleteWithCleanup(key, claimed)
+}

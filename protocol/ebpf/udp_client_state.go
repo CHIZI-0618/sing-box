@@ -5,6 +5,7 @@ package ebpf
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"sync"
@@ -15,6 +16,8 @@ import (
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 )
+
+var errTCUDPSessionClosed = E.New("TC UDP session is closed")
 
 const (
 	udpClientShardCount = udpSessionShardCount
@@ -313,6 +316,44 @@ func (s *udpClientState) bindTCAssignment(
 	return s.replaceTCAssignment(backend, client, destination, index, assignment)
 }
 
+func (t *udpClientTable) bindTCAssignment(
+	key udpSessionKey,
+	backend *commonEBPF.TCBackend,
+	client, destination netip.AddrPort,
+	index uint32,
+	assignment commonEBPF.TCAssignment,
+) error {
+	for range 2 {
+		state := t.loadOrCreate(key)
+		err := state.bindTCAssignment(backend, client, destination, index, assignment)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, errTCUDPSessionClosed) {
+			continue
+		}
+		t.deleteIfUnownedEmpty(key, state)
+		return err
+	}
+	return errTCUDPSessionClosed
+}
+
+func (t *udpClientTable) deleteIfUnownedEmpty(key udpSessionKey, expected *udpClientState) {
+	shard := t.clientShard(key)
+	shard.access.Lock()
+	defer shard.access.Unlock()
+	if shard.sessions[key] != expected {
+		return
+	}
+	expected.access.Lock()
+	defer expected.access.Unlock()
+	if expected.natOwned || expected.closed || expected.bindings.len() != 0 || expected.cgroupOriginals.len() != 0 {
+		return
+	}
+	expected.closed = true
+	delete(shard.sessions, key)
+}
+
 func (s *udpClientState) replaceTCAssignment(
 	backend *commonEBPF.TCBackend,
 	client, destination netip.AddrPort,
@@ -322,7 +363,7 @@ func (s *udpClientState) replaceTCAssignment(
 	s.access.Lock()
 	defer s.access.Unlock()
 	if s.closed {
-		return E.New("TC UDP session is closed")
+		return errTCUDPSessionClosed
 	}
 	previous, _ := s.bindings.get(destination)
 	if previous.tcReturn.IsValid() && previous.matchesTCAssignment(index, assignment) {

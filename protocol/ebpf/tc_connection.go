@@ -132,8 +132,7 @@ func (i *Inbound) prepareTCPacket(
 		SocketCookie:   assignment.SocketCookie,
 		InterfaceIndex: assignment.InterfaceIndex,
 	}
-	state := i.udpClientTable.loadOrCreate(key)
-	if err = state.bindTCAssignment(backend, client, destination, assignmentKeyInterfaceIndex, assignment); err != nil {
+	if err = i.udpClientTable.bindTCAssignment(key, backend, client, destination, assignmentKeyInterfaceIndex, assignment); err != nil {
 		i.udpWarnings.originalDestination.warn(i.logger, "retain TC eBPF UDP return route: ", err)
 		return udpSessionKey{}, M.Socksaddr{}, false
 	}
