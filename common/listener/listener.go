@@ -54,6 +54,8 @@ type Listener struct {
 	shutdown             atomic.Bool
 	interfaceAccess      sync.Mutex
 	interfaceCallbacks   []*list.Element[control.InterfaceUpdateCallback]
+	ebpfAccess           sync.Mutex
+	ebpfCleanups         []func()
 }
 
 type Options struct {
@@ -157,10 +159,30 @@ func (l *Listener) Close() error {
 		}
 		err = E.Errors(err, l.systemProxy.Close())
 	}
+	l.runEBPFCleanups()
 	return E.Errors(err, common.Close(
 		l.tcpListener,
 		common.PtrOrNil(l.udpConn),
 	))
+}
+
+func (l *Listener) addEBPFCleanup(cleanup func()) {
+	if cleanup == nil {
+		return
+	}
+	l.ebpfAccess.Lock()
+	l.ebpfCleanups = append(l.ebpfCleanups, cleanup)
+	l.ebpfAccess.Unlock()
+}
+
+func (l *Listener) runEBPFCleanups() {
+	l.ebpfAccess.Lock()
+	cleanups := l.ebpfCleanups
+	l.ebpfCleanups = nil
+	l.ebpfAccess.Unlock()
+	for _, cleanup := range cleanups {
+		cleanup()
+	}
 }
 
 func (l *Listener) bindInterfaceFunc() control.Func {

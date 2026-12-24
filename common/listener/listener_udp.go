@@ -70,7 +70,16 @@ func (l *Listener) ListenUDPWithConfig(listenConfig net.ListenConfig) (net.Packe
 	if err != nil {
 		return nil, err
 	}
-	l.udpConn = udpConn.(*net.UDPConn)
+	rawUDPConn := udpConn.(*net.UDPConn)
+	if !l.disablePacketOutput && l.listenOptions.NetNs == "" {
+		cleanup, registerErr := registerEBPFSelfBypassUDP(l.ctx, rawUDPConn)
+		if registerErr != nil {
+			_ = rawUDPConn.Close()
+			return nil, registerErr
+		}
+		l.addEBPFCleanup(cleanup)
+	}
+	l.udpConn = rawUDPConn
 	l.udpAddr = bindAddr
 	if followInterface != nil {
 		followInterface(l.udpConn)
@@ -82,7 +91,7 @@ func (l *Listener) ListenUDPWithConfig(listenConfig net.ListenConfig) (net.Packe
 }
 
 func (l *Listener) ListenPacket(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, error) {
-	return ListenNetworkNamespace[net.PacketConn](l.ctx, l.listenOptions.NetNs, func() (net.PacketConn, error) {
+	packetConn, err := ListenNetworkNamespace[net.PacketConn](l.ctx, l.listenOptions.NetNs, func() (net.PacketConn, error) {
 		listenConfig.Control = control.Append(listenConfig.Control, control.UDPSocketBuffer(UDPSocketBufferSize()))
 		if l.listenOptions.BindInterface != "" {
 			listenConfig.Control = control.Append(listenConfig.Control, l.bindInterfaceFunc())
@@ -95,6 +104,20 @@ func (l *Listener) ListenPacket(listenConfig net.ListenConfig, ctx context.Conte
 		}
 		return listenConfig.ListenPacket(ctx, network, address)
 	})
+	if err != nil {
+		return nil, err
+	}
+	if !l.disablePacketOutput && l.listenOptions.NetNs == "" {
+		if rawUDPConn, ok := packetConn.(*net.UDPConn); ok {
+			cleanup, registerErr := registerEBPFSelfBypassUDP(l.ctx, rawUDPConn)
+			if registerErr != nil {
+				_ = packetConn.Close()
+				return nil, registerErr
+			}
+			l.addEBPFCleanup(cleanup)
+		}
+	}
+	return packetConn, nil
 }
 
 func (l *Listener) UDPAddr() M.Socksaddr {
