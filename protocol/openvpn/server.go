@@ -220,23 +220,19 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 		if err == nil {
 			tuneOpenVPNUDPSocket(packetConn)
 			networkManager := service.FromContext[adapter.NetworkManager](s.ctx)
-			if wildcardUDP {
+			var selfBypassCleanup func()
+			if s.options.NetNs == "" {
 				if err = dialer.RegisterEBPFSelfBypassPacketConn(networkManager, packetConn); err != nil {
 					_ = s.listener.Close()
 					return err
 				}
 				if udpConn, ok := packetConn.(*net.UDPConn); ok {
 					if rawConn, rawErr := udpConn.SyscallConn(); rawErr == nil {
-						if cleanup := dialer.EBPFSelfBypassCleanup(networkManager, rawConn); cleanup != nil {
-							scope.Add(func() error {
-								cleanup()
-								return nil
-							})
-						}
+						selfBypassCleanup = dialer.EBPFSelfBypassCleanup(networkManager, rawConn)
 					}
 				}
 			}
-			if egressEnabled {
+			if wildcardUDP && egressEnabled {
 				udpConn := packetConn.(*net.UDPConn)
 				egressPool := tun.NewUDPEgressPool(tun.UDPEgressPoolOptions{
 					Logger:           s.logger,
@@ -255,12 +251,16 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 					egressPool.Close()
 				}
 			}
+			packetConn = dialer.WrapUDPPacketConnCleanup(packetConn, selfBypassCleanup)
 		}
 	}
 	if err != nil {
 		return err
 	}
 	scope.Add(s.listener.Close)
+	if packetConn != nil {
+		scope.Add(packetConn.Close)
+	}
 	serverOptions := s.serverOptions
 	if streamListener != nil {
 		serverOptions.Transport.ListenAddress = streamListener.Addr().String()

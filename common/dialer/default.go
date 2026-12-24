@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -518,6 +519,54 @@ func (d *DefaultDialer) UDPListenerControl() (control.Func, bool) {
 	listenerControl, egressEnabled := d.UDPListenerBaseControl()
 	// External listeners bypass trackPacketConn and only expose a pre-bind control.
 	return AppendEBPFSelfBypass(d.networkManager, listenerControl), egressEnabled
+}
+
+// WrapUDPPacketConnCleanup runs cleanup once before closing conn while
+// preserving sing's NetPacketConn and syscall.Conn batching capabilities.
+func WrapUDPPacketConnCleanup(conn net.PacketConn, cleanup func()) net.PacketConn {
+	if conn == nil || cleanup == nil {
+		return conn
+	}
+	return &udpCleanupPacketConn{
+		NetPacketConn: bufio.NewPacketConn(conn),
+		cleanup:       cleanup,
+	}
+}
+
+type udpCleanupPacketConn struct {
+	N.NetPacketConn
+	cleanup func()
+	once    sync.Once
+	err     error
+}
+
+func (c *udpCleanupPacketConn) Close() error {
+	c.once.Do(func() {
+		if c.cleanup != nil {
+			c.cleanup()
+		}
+		c.err = c.NetPacketConn.Close()
+	})
+	return c.err
+}
+
+func (c *udpCleanupPacketConn) SyscallConn() (syscall.RawConn, error) {
+	if syscallConn, ok := common.Cast[syscall.Conn](c.NetPacketConn); ok {
+		return syscallConn.SyscallConn()
+	}
+	return nil, E.New("underlying packet connection does not implement syscall.Conn")
+}
+
+func (c *udpCleanupPacketConn) Upstream() any {
+	return c.NetPacketConn
+}
+
+func (c *udpCleanupPacketConn) ReaderReplaceable() bool {
+	return true
+}
+
+func (c *udpCleanupPacketConn) WriterReplaceable() bool {
+	return true
 }
 
 func (d *DefaultDialer) trackConn(ctx context.Context, destination M.Socksaddr, conn net.Conn, err error) (net.Conn, error) {
