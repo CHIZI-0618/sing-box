@@ -25,6 +25,8 @@ on:
       - 'include/ebpf*.go'
       - 'internal/ebpfcleanup/**'
       - 'protocol/ebpf/**'
+      - 'protocol/ikev2/server*.go'
+      - 'protocol/openvpn/server*.go'
       - 'protocol/tailscale/system_binding.go'
       - 'route/network*.go'
       - '!**.md'
@@ -54,7 +56,7 @@ jobs:
       - name: Test sing-box integration
         run: |
           go test -tags with_ebpf \
-            ./adapter ./common/dialer ./common/listener ./common/udpio ./internal/ebpfcleanup ./protocol/ebpf ./daemon ./cmd/sing-box .
+            ./adapter ./common/dialer ./common/listener ./common/udpio ./internal/ebpfcleanup ./protocol/ebpf ./protocol/ikev2 ./protocol/openvpn ./daemon ./cmd/sing-box .
           go test -run '^$' -tags with_ebpf,with_gvisor ./protocol/tailscale
 
       # sing-ebpf carries the generated objects, verifier checks, map layout
@@ -88,7 +90,7 @@ jobs:
             "PATH=$PATH" \
             go test -v -count=1 -race \
               -tags with_ebpf \
-              ./protocol/ebpf 2>&1 | tee verifier.log
+              ./protocol/ebpf ./protocol/ikev2 ./protocol/openvpn 2>&1 | tee verifier.log
 
       - name: Check UDP assignment lifecycle in isolated namespaces
         shell: bash
