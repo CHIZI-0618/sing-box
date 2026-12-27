@@ -188,6 +188,7 @@ type Inbound struct {
 	sharedDestinationPolicy   atomic.Pointer[[]commonEBPF.CIDRDecision]
 	lifecycleAccess           sync.Mutex
 	bypassRuleSetAccess       sync.Mutex
+	preMatch                  packetPolicy
 	localBypassRules          bypassRuleSetState
 	sharedBypassRules         bypassRuleSetState
 	inboundResources

@@ -165,6 +165,12 @@ func (i *Inbound) compileActionPolicy() (commonEBPF.CompiledPolicy, error) {
 	sharedFakeIPv4, sharedFakeIPv6 := i.fakeIPPrefixesForScope(true)
 	appendDestinationPolicy(&policy.Shared, i.sharedBypassPrivate, i.sharedBypassPort, i.sharedDNSMode,
 		sharedFakeIPv4, sharedFakeIPv6, i.sharedBypassExclude, i.enableTCP, i.enableUDP)
+	if i.dataPlanes.localEnabled() {
+		i.preMatch.apply(&policy.Local, false)
+	}
+	if i.dataPlanes.sharedEnabled() {
+		i.preMatch.apply(&policy.Shared, true)
+	}
 	i.localInitialDestinations = destinationPassDecisions(policy.Local.DestinationCIDR)
 	i.sharedInitialDestinations = destinationPassDecisions(policy.Shared.DestinationCIDR)
 	return commonEBPF.CompileActionPolicy(policy)
@@ -188,7 +194,7 @@ func (i *Inbound) fakeIPForceInterceptRequired(shared bool) bool {
 	if !i.fakeIPIPv4Prefix.IsValid() && !i.fakeIPIPv6Prefix.IsValid() {
 		return false
 	}
-	if i.fakeIPICMPReply {
+	if i.fakeIPICMPReply || len(i.preMatch.destinations) > 0 || len(i.preMatch.ports) > 0 || shared && (len(i.preMatch.sources) > 0 || len(i.preMatch.sourceMAC) > 0) {
 		return true
 	}
 	if shared {

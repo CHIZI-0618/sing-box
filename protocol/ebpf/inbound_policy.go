@@ -6,10 +6,12 @@ import (
 	"context"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/sagernet/sing-box/adapter"
+	R "github.com/sagernet/sing-box/route/rule"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/x/list"
 	"go4.org/netipx"
@@ -18,6 +20,7 @@ import (
 // Each scope owns its callbacks, expected generation, confirmed generation and
 // retry state. A failed apply never advances the confirmed policy.
 type bypassRuleSetState struct {
+	routeSets                                  []string
 	ruleSets                                   []adapter.RuleSet
 	callbacks                                  []*list.Element[adapter.RuleSetUpdateCallback]
 	started                                    bool
@@ -243,6 +246,14 @@ func (i *Inbound) refreshRuleSetsLocked(shared, startup bool) error {
 	state, name, initial := i.ruleSetScope(shared)
 	var prefixes []netip.Prefix
 	for _, ruleSet := range state.ruleSets {
+		if slices.Contains(state.routeSets, ruleSet.Name()) {
+			if pure, ok := R.StaticDestinationPrefixes(ruleSet); ok {
+				prefixes = append(prefixes, pure...)
+			} else if startup {
+				i.logger.Debug("skip non-static route bypass rule-set: ", ruleSet.Name())
+			}
+			continue
+		}
 		ipSets := ruleSet.ExtractIPSet()
 		if startup && len(ipSets) == 0 {
 			i.logger.Warn(name, ": no destination IP CIDR rules found in rule-set: ", ruleSet.Name())

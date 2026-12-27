@@ -79,6 +79,18 @@ func (i *Inbound) startInbound() error {
 			return E.Cause(err, "resolve Android UID policy")
 		}
 	}
+	i.preMatch = compilePacketPolicy(i.router.Rules(), i.Tag(), i.enableTCP, i.enableUDP)
+	// Only use source MAC when the inbound already guarantees Ethernet.
+	// Introducing a MAC selector on a raw-IP interface would disable selection.
+	if !i.sharedRewriteEnabled() && len(i.sharedIncludeMAC)+len(i.sharedExcludeMAC) == 0 {
+		i.preMatch.sourceMAC = nil
+	}
+	if i.dataPlanes.localEnabled() {
+		i.localBypassRules.addRouteSets(i.preMatch.sets)
+	}
+	if i.dataPlanes.sharedEnabled() {
+		i.sharedBypassRules.addRouteSets(i.preMatch.sets)
+	}
 	compiledPolicy, err := i.compileActionPolicy()
 	if err != nil {
 		return E.Cause(err, "compile eBPF policy")
@@ -562,6 +574,9 @@ func (i *Inbound) checkKernelCapabilities() error {
 }
 
 func (i *Inbound) needsLPMPolicy() bool {
+	if len(i.preMatch.destinations) > 0 || i.dataPlanes.sharedEnabled() && len(i.preMatch.sources) > 0 {
+		return true
+	}
 	if (i.dataPlanes.localEnabled() && (len(i.localBypassExclude) > 0 || i.localPolicy.BypassPrivateAddress)) ||
 		(i.dataPlanes.sharedEnabled() && (len(i.sharedBypassExclude) > 0 || i.sharedBypassPrivate)) {
 		return true
