@@ -13,6 +13,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/interrupt"
 	"github.com/sagernet/sing-box/common/sniff"
+	"github.com/sagernet/sing-box/common/udpio"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	R "github.com/sagernet/sing-box/route/rule"
@@ -724,41 +725,6 @@ match:
 	return
 }
 
-func readSniffPacket(ctx context.Context, conn N.PacketConn, deadline time.Time) (*buf.Buffer, M.Socksaddr, error) {
-	if reader, ok := conn.(adapter.EBPFPacketReader); ok {
-		return reader.ReadPacketContext(ctx, deadline)
-	}
-	type result struct {
-		buffer      *buf.Buffer
-		destination M.Socksaddr
-		err         error
-	}
-	done := make(chan result)
-	go func() {
-		buffer := buf.NewPacket()
-		conn.SetReadDeadline(deadline)
-		destination, err := conn.ReadPacket(buffer)
-		conn.SetReadDeadline(time.Time{})
-		if err != nil {
-			buffer.Release()
-			buffer = nil
-		}
-		select {
-		case done <- result{buffer, destination, err}:
-		case <-ctx.Done():
-			if buffer != nil {
-				buffer.Release()
-			}
-		}
-	}()
-	select {
-	case packet := <-done:
-		return packet.buffer, packet.destination, packet.err
-	case <-ctx.Done():
-		return nil, M.Socksaddr{}, ctx.Err()
-	}
-}
-
 func (r *Router) actionSniff(
 	ctx context.Context, metadata *adapter.InboundContext, action *R.RuleActionSniff,
 	inputConn net.Conn, inputPacketConn N.PacketConn, inputBuffers []*buf.Buffer, inputPacketBuffers []*N.PacketBuffer,
@@ -868,7 +834,7 @@ func (r *Router) actionSniff(
 		for len(inputPacketBuffers)+len(packetBuffers) < maxSniffPacketBuffers {
 			var sniffBuffer *buf.Buffer
 			var destination M.Socksaddr
-			sniffBuffer, destination, err = readSniffPacket(ctx, inputPacketConn, deadline)
+			sniffBuffer, destination, err = udpio.ReadPacketContext(ctx, inputPacketConn, deadline)
 			if err != nil {
 				if ctx.Err() != nil {
 					inputPacketConn.Close()

@@ -628,6 +628,7 @@ type udpNATConn struct {
 var (
 	_ N.PacketConn                 = (*udpNATConn)(nil)
 	_ canceler.PacketConn          = (*udpNATConn)(nil)
+	_ udpio.ContextPacketReader    = (*udpNATConn)(nil)
 	_ N.PacketBatchReadWaitCreator = (*udpNATConn)(nil)
 	_ N.PacketBatchWriteCreator    = (*udpNATConn)(nil)
 )

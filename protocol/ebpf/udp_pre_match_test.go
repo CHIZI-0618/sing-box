@@ -12,6 +12,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/sniff"
+	"github.com/sagernet/sing-box/common/udpio"
 	C "github.com/sagernet/sing-box/constant"
 	dnsOutbound "github.com/sagernet/sing-box/protocol/dns"
 	"github.com/sagernet/sing/common/buf"
@@ -40,7 +41,7 @@ func newPacketTestService(t testing.TB, writer N.PacketWriter, timeout time.Dura
 
 func TestPacketContextRead(t *testing.T) {
 	conn := newPacketTestService(t, udpNATTestWriter{}, time.Minute)()
-	var reader adapter.EBPFPacketReader = conn
+	var reader udpio.ContextPacketReader = conn
 	dst := M.ParseSocksaddr("192.0.2.1:443")
 	packet := buf.NewSize(128)
 	conn.newPacketBuffer(packet, dst)
@@ -142,27 +143,17 @@ func BenchmarkUDPFirstPacketDNS(b *testing.B) {
 		}
 		b.Run(name, func(b *testing.B) {
 			conn := newPacketTestService(b, udpNATTestWriter{}, time.Minute)()
+			var reader N.PacketConn = conn
+			if !direct {
+				reader = struct{ N.PacketConn }{conn}
+			}
 			query := packetDNSQuery(b)
 			dst := M.ParseSocksaddr("192.0.2.1:53")
 			b.ReportAllocs()
 			for b.Loop() {
 				conn.newPacketBuffer(buf.As(query), dst)
 				deadline := time.Now().Add(time.Second)
-				var buffer *buf.Buffer
-				var err error
-				if direct {
-					buffer, _, err = conn.ReadPacketContext(b.Context(), deadline)
-				} else {
-					buffer = buf.NewPacket()
-					done := make(chan struct{})
-					go func() {
-						conn.SetReadDeadline(deadline)
-						_, err = conn.ReadPacket(buffer)
-						conn.SetReadDeadline(time.Time{})
-						close(done)
-					}()
-					<-done
-				}
+				buffer, _, err := udpio.ReadPacketContext(b.Context(), reader, deadline)
 				if err != nil {
 					b.Fatal(err)
 				}
