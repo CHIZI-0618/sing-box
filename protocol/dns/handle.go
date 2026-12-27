@@ -172,10 +172,22 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 	frontHeadroom := N.CalculateFrontHeadroom(conn)
 	rearHeadroom := N.CalculateRearHeadroom(conn)
 	fastClose, cancel := context.WithCancelCause(ctx)
-	timeout := canceler.New(fastClose, cancel, C.DNSTimeout)
+	// NAT already refreshes the session on ingress and successful replies.
+	// Only the unwrapped eBPF connection can also wake a read on cancellation.
+	reader, direct := conn.(adapter.EBPFPacketReader)
+	direct = direct && metadata.InboundType == C.TypeEBPF
+	if direct {
+		if idle := reader.Timeout(); idle <= 0 || idle > C.DNSTimeout {
+			direct = reader.SetTimeout(C.DNSTimeout)
+		}
+	}
+	var timeout *canceler.Instance
+	if !direct {
+		timeout = canceler.New(fastClose, cancel, C.DNSTimeout)
+	}
 	var writeAccess sync.Mutex
-	var group task.Group
-	group.Append0(func(_ context.Context) error {
+	run := func(_ context.Context) error {
+		defer func() { N.ReleaseMultiPacketBuffer(cached) }()
 		for {
 			var (
 				message     mDNS.Msg
@@ -198,7 +210,11 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 					return err
 				}
 			} else {
-				buffer, destination, err = readWaiter.WaitReadPacket()
+				if direct {
+					buffer, destination, err = reader.ReadPacketContext(fastClose, time.Time{})
+				} else {
+					buffer, destination, err = readWaiter.WaitReadPacket()
+				}
 				if err != nil {
 					cancel(err)
 					return err
@@ -212,7 +228,9 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 					cancel(err)
 					return err
 				}
-				timeout.Update()
+				if timeout != nil {
+					timeout.Update()
+				}
 			}
 			metadataInQuery := metadata
 			router.ExchangeAsync(adapter.WithContext(ctx, &metadataInQuery), &message, adapter.DNSQueryOptions{}, func(response *mDNS.Msg, err error) {
@@ -220,7 +238,9 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 					cancel(err)
 					return
 				}
-				timeout.Update()
+				if timeout != nil {
+					timeout.Update()
+				}
 				responseBuffer, truncateErr := dns.TruncateDNSMessage(&message, response, frontHeadroom, rearHeadroom)
 				if truncateErr != nil {
 					cancel(truncateErr)
@@ -234,7 +254,14 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 				}
 			})
 		}
-	})
+	}
+	if direct {
+		defer conn.Close()
+		defer cancel(nil)
+		return run(fastClose)
+	}
+	var group task.Group
+	group.Append0(run)
 	group.Cleanup(func() {
 		conn.Close()
 	})

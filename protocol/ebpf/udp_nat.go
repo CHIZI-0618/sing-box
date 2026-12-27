@@ -419,9 +419,20 @@ func (p udpNATPacket) memoryCost() int64 {
 	return int64(backingCap) + int64(unsafe.Sizeof(p)) + int64(unsafe.Sizeof(*p.buffer))
 }
 
-func (c *udpNATConn) waitPacket() (udpNATPacket, error) {
+func (c *udpNATConn) ReadPacketContext(ctx context.Context, deadline time.Time) (*buf.Buffer, M.Socksaddr, error) {
+	packet, err := c.waitPacket(ctx, deadline)
+	return packet.buffer, packet.destination, err
+}
+
+func (c *udpNATConn) waitPacket(ctx context.Context, deadline time.Time) (udpNATPacket, error) {
+	var timeout <-chan time.Time
 	for {
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			return udpNATPacket{}, os.ErrDeadlineExceeded
+		}
 		select {
+		case <-ctx.Done():
+			return udpNATPacket{}, context.Cause(ctx)
 		case <-c.readDeadline.Wait():
 			return udpNATPacket{}, os.ErrDeadlineExceeded
 		default:
@@ -432,7 +443,17 @@ func (c *udpNATConn) waitPacket() (udpNATPacket, error) {
 		if loaded {
 			return packet, nil
 		}
+		// A ready first packet needs neither a timer nor a reader goroutine.
+		if timeout == nil && !deadline.IsZero() {
+			timer := time.NewTimer(time.Until(deadline))
+			defer timer.Stop()
+			timeout = timer.C
+		}
 		select {
+		case <-timeout:
+			return udpNATPacket{}, os.ErrDeadlineExceeded
+		case <-ctx.Done():
+			return udpNATPacket{}, context.Cause(ctx)
 		case <-c.packetSignal:
 		case <-c.doneChan:
 			return udpNATPacket{}, io.ErrClosedPipe
@@ -612,7 +633,7 @@ var (
 )
 
 func (c *udpNATConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
-	packet, err := c.waitPacket()
+	packet, err := c.waitPacket(context.Background(), time.Time{})
 	if err != nil {
 		return M.Socksaddr{}, err
 	}
@@ -753,7 +774,7 @@ func (c *udpNATConn) InitializeReadWaiter(options N.ReadWaitOptions) bool {
 }
 
 func (c *udpNATConn) WaitReadPacket() (*buf.Buffer, M.Socksaddr, error) {
-	packet, err := c.waitPacket()
+	packet, err := c.waitPacket(context.Background(), time.Time{})
 	if err != nil {
 		return nil, M.Socksaddr{}, err
 	}

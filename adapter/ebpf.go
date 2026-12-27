@@ -3,7 +3,19 @@ package adapter
 import (
 	"context"
 	"time"
+
+	"github.com/sagernet/sing/common/buf"
+	"github.com/sagernet/sing/common/canceler"
+	M "github.com/sagernet/sing/common/metadata"
 )
+
+// EBPFPacketReader transfers an owned datagram from the NAT queue to the
+// router before forwarding starts. A zero deadline leaves only the session
+// timeout, read deadline and context cancellation in effect.
+type EBPFPacketReader interface {
+	canceler.PacketConn
+	ReadPacketContext(ctx context.Context, deadline time.Time) (*buf.Buffer, M.Socksaddr, error)
+}
 
 // EBPFDiagnosticsSchemaVersion versions the complete GetEBPFDiagnostics
 // response. It remains available even when no eBPF inbound is running.

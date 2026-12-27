@@ -724,6 +724,41 @@ match:
 	return
 }
 
+func readSniffPacket(ctx context.Context, conn N.PacketConn, deadline time.Time) (*buf.Buffer, M.Socksaddr, error) {
+	if reader, ok := conn.(adapter.EBPFPacketReader); ok {
+		return reader.ReadPacketContext(ctx, deadline)
+	}
+	type result struct {
+		buffer      *buf.Buffer
+		destination M.Socksaddr
+		err         error
+	}
+	done := make(chan result)
+	go func() {
+		buffer := buf.NewPacket()
+		conn.SetReadDeadline(deadline)
+		destination, err := conn.ReadPacket(buffer)
+		conn.SetReadDeadline(time.Time{})
+		if err != nil {
+			buffer.Release()
+			buffer = nil
+		}
+		select {
+		case done <- result{buffer, destination, err}:
+		case <-ctx.Done():
+			if buffer != nil {
+				buffer.Release()
+			}
+		}
+	}()
+	select {
+	case packet := <-done:
+		return packet.buffer, packet.destination, packet.err
+	case <-ctx.Done():
+		return nil, M.Socksaddr{}, ctx.Err()
+	}
+}
+
 func (r *Router) actionSniff(
 	ctx context.Context, metadata *adapter.InboundContext, action *R.RuleActionSniff,
 	inputConn net.Conn, inputPacketConn N.PacketConn, inputBuffers []*buf.Buffer, inputPacketBuffers []*N.PacketBuffer,
@@ -831,26 +866,15 @@ func (r *Router) actionSniff(
 			goto finally
 		}
 		for len(inputPacketBuffers)+len(packetBuffers) < maxSniffPacketBuffers {
-			var (
-				sniffBuffer = buf.NewPacket()
-				destination M.Socksaddr
-				done        = make(chan struct{})
-			)
-			go func() {
-				inputPacketConn.SetReadDeadline(deadline)
-				destination, err = inputPacketConn.ReadPacket(sniffBuffer)
-				inputPacketConn.SetReadDeadline(time.Time{})
-				close(done)
-			}()
-			select {
-			case <-done:
-			case <-ctx.Done():
-				inputPacketConn.Close()
-				fatalErr = ctx.Err()
-				return
-			}
+			var sniffBuffer *buf.Buffer
+			var destination M.Socksaddr
+			sniffBuffer, destination, err = readSniffPacket(ctx, inputPacketConn, deadline)
 			if err != nil {
-				sniffBuffer.Release()
+				if ctx.Err() != nil {
+					inputPacketConn.Close()
+					fatalErr = ctx.Err()
+					return
+				}
 				if !E.IsTimeout(err) {
 					fatalErr = err
 					return
