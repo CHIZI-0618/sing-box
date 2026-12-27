@@ -164,3 +164,45 @@ func TestStaticPacketDropBoundaries(t *testing.T) {
 	require.False(t, scope.DestinationPort[0].DropIfSelected)
 	require.True(t, scope.DestinationPort[1].DropIfSelected)
 }
+
+func TestStaticPacketCapacityKeepsWholeRules(t *testing.T) {
+	p := compilePacketPolicy(packetTestRules(t, nil,
+		`{"network":"tcp","port":80,"action":"bypass"}`,
+		`{"port_range":"443:444","action":"reject","method":"drop"}`,
+		`{"port":8080,"action":"bypass"}`), "in", true, true)
+	var scope commonEBPF.ActionScope
+	for n := 0; n < commonEBPF.TCPolicyPortCapacity-4; n++ {
+		scope.DestinationPort = append(scope.DestinationPort, commonEBPF.PortDecision{Protocol: commonEBPF.ProtocolUDP, Port: uint16(10000 + n), Action: commonEBPF.DecisionPass})
+	}
+	p.apply(&scope, false, true)
+	require.Len(t, scope.DestinationPort, commonEBPF.TCPolicyPortCapacity-3)
+	require.EqualValues(t, 80, scope.DestinationPort[len(scope.DestinationPort)-1].Port)
+}
+
+func TestStaticPacketRuleSetWithdrawal(t *testing.T) {
+	var inbound Inbound
+	for _, snapshot := range []struct {
+		rule string
+		want string
+	}{
+		{`{"ip_cidr":"192.0.2.0/24"}`, "192.0.2.0/24"},
+		{`{"ip_cidr":"192.0.2.0/24","domain":"example.org"}`, ""},
+		{`{"ip_cidr":"2001:db8::/32"}`, "2001:db8::/32"},
+	} {
+		var config option.RuleSet
+		require.NoError(t, json.UnmarshalContext(t.Context(), []byte(`{"type":"inline","tag":"geo","rules":[`+snapshot.rule+`]}`), &config))
+		set, err := R.NewLocalRuleSet(t.Context(), nil, "geo", config)
+		require.NoError(t, err)
+		state := &inbound.localBypassRules
+		state.ruleSets = nil
+		state.routeSets = nil
+		state.addRouteSets([]adapter.RuleSet{set})
+		require.NoError(t, inbound.refreshRuleSetsLocked(false, false))
+		if snapshot.want == "" {
+			require.Empty(t, state.policy)
+		} else {
+			require.Len(t, state.policy, 1)
+			require.Equal(t, snapshot.want, state.policy[0].Prefix.String())
+		}
+	}
+}

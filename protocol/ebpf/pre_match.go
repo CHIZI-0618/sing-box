@@ -15,6 +15,7 @@ import (
 
 type packetPolicy struct {
 	ports        []commonEBPF.PortDecision
+	portEnds     []int
 	destinations []netip.Prefix
 	sources      []netip.Prefix
 	sourceMAC    []commonEBPF.MACAddress
@@ -115,6 +116,9 @@ func (p *packetPolicy) addPorts(match R.StaticPacketMatch, tcp, udp, drop bool) 
 			}
 		}
 	}
+	if len(p.ports) != start {
+		p.portEnds = append(p.portEnds, len(p.ports))
+	}
 	return true
 }
 
@@ -141,15 +145,28 @@ func (p packetPolicy) apply(scope *commonEBPF.ActionScope, shared, tc bool) {
 	for _, entry := range scope.DestinationPort {
 		seen[key{entry.Protocol, entry.Port}] = true
 	}
-	for _, entry := range p.ports {
-		k := key{entry.Protocol, entry.Port}
-		if !seen[k] && len(seen) < commonEBPF.TCPolicyPortCapacity {
+	start := 0
+	for _, end := range p.portEnds {
+		before := len(scope.DestinationPort)
+		for _, entry := range p.ports[start:end] {
+			k := key{entry.Protocol, entry.Port}
+			if seen[k] {
+				continue
+			}
 			// A skipped drop on cgroup must still shadow later bypasses.
 			seen[k] = true
-			if tc || !entry.DropIfSelected {
-				scope.DestinationPort = append(scope.DestinationPort, entry)
+			if !tc && entry.DropIfSelected {
+				continue
 			}
+			// Inbound selectors consume capacity too. Keep earlier rules
+			// intact and never split a range or a TCP/UDP pair.
+			if len(scope.DestinationPort) >= commonEBPF.TCPolicyPortCapacity {
+				scope.DestinationPort = scope.DestinationPort[:before]
+				return
+			}
+			scope.DestinationPort = append(scope.DestinationPort, entry)
 		}
+		start = end
 	}
 }
 
