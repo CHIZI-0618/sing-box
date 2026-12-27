@@ -24,12 +24,15 @@ on:
       - 'go.sum'
       - 'include/ebpf*.go'
       - 'internal/ebpfcleanup/**'
+      - 'protocol/dns/handle.go'
       - 'protocol/ebpf/**'
       - 'protocol/ikev2/server*.go'
       - 'protocol/openvpn/server*.go'
       - 'protocol/tailscale/environment.go'
       - 'protocol/wireguard/**'
       - 'route/network*.go'
+      - 'route/packet_sniff_test.go'
+      - 'route/route.go'
       - '!**.md'
 
 concurrency:
@@ -49,15 +52,14 @@ jobs:
         with:
           go-version: 1.27.5
 
-      # Keep the ordinary build independent from the optional eBPF dialer
-      # integration. These packages must compile without with_ebpf as well.
+      # Sniffing and UDP session handling must also work without an eBPF inbound.
       - name: Test non-eBPF integration build
-        run: go test ./adapter ./common/dialer ./daemon
+        run: go test ./adapter ./common/dialer ./common/udpio ./daemon ./route
 
       - name: Test sing-box integration
         run: |
           go test -tags with_ebpf \
-            ./adapter ./common/dialer ./common/listener ./common/udpio ./internal/ebpfcleanup ./protocol/ebpf ./protocol/ikev2 ./protocol/openvpn ./daemon ./cmd/sing-box .
+            ./adapter ./common/dialer ./common/listener ./common/udpio ./internal/ebpfcleanup ./protocol/ebpf ./protocol/ikev2 ./protocol/openvpn ./route ./daemon ./cmd/sing-box .
           go test -run '^$' -tags with_ebpf,with_tailscale,with_wireguard ./protocol/tailscale ./protocol/wireguard
 
       # sing-ebpf carries the generated objects, verifier checks, map layout
