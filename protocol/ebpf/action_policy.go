@@ -166,10 +166,10 @@ func (i *Inbound) compileActionPolicy() (commonEBPF.CompiledPolicy, error) {
 	appendDestinationPolicy(&policy.Shared, i.sharedBypassPrivate, i.sharedBypassPort, i.sharedDNSMode,
 		sharedFakeIPv4, sharedFakeIPv6, i.sharedBypassExclude, i.enableTCP, i.enableUDP)
 	if i.dataPlanes.localEnabled() {
-		i.preMatch.apply(&policy.Local, false)
+		i.preMatch.apply(&policy.Local, false, i.localSocketAssignEnabled())
 	}
 	if i.dataPlanes.sharedEnabled() {
-		i.preMatch.apply(&policy.Shared, true)
+		i.preMatch.apply(&policy.Shared, true, true)
 	}
 	i.localInitialDestinations = destinationPassDecisions(policy.Local.DestinationCIDR)
 	i.sharedInitialDestinations = destinationPassDecisions(policy.Shared.DestinationCIDR)

@@ -8,6 +8,7 @@ import (
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/sagernet/sing-box/adapter"
+	C "github.com/sagernet/sing-box/constant"
 	R "github.com/sagernet/sing-box/route/rule"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -24,6 +25,7 @@ type packetPolicy struct {
 // a destination override or any other action can change every later verdict.
 func compilePacketPolicy(rules []adapter.Rule, tag string, tcp, udp bool) packetPolicy {
 	var p packetPolicy
+	var hasDrop bool
 	for _, rule := range rules {
 		match, ok := R.StaticPacketConditions(rule, tag)
 		if !ok {
@@ -32,15 +34,35 @@ func compilePacketPolicy(rules []adapter.Rule, tag string, tcp, udp bool) packet
 		if !(tcp && match.TCP || udp && match.UDP) {
 			continue
 		}
-		action, ok := rule.Action().(*R.RuleActionBypass)
-		if !ok || action.Outbound != "" || action.OverrideAddress.IsValid() || action.OverridePort != 0 {
-			break
+		drop := false
+		switch action := rule.Action().(type) {
+		case *R.RuleActionBypass:
+			if action.Outbound != "" || action.OverrideAddress.IsValid() || action.OverridePort != 0 {
+				return p
+			}
+		case *R.RuleActionReject:
+			// Default reject is stateful and can send a reset. Only an explicit
+			// silent drop has the same effect as TC_ACT_SHOT. Source conditions
+			// and mutable sets may not be representable on every active path.
+			if action.Method != C.RuleActionRejectMethodDrop || len(match.Ports) == 0 ||
+				len(p.sets)+len(p.sources)+len(p.sourceMAC) != 0 {
+				return p
+			}
+			drop = true
+			hasDrop = true
+		default:
+			return p
 		}
 		if len(match.Ports) > 0 {
-			if !p.addPorts(match, tcp, udp) {
+			if !p.addPorts(match, tcp, udp, drop) {
 				break
 			}
 			continue
+		}
+		// Destination pass prefixes precede selected port drops in the
+		// kernel. A later prefix must never override an earlier drop.
+		if hasDrop {
+			break
 		}
 		// The prefix maps have no protocol dimension.
 		if tcp && !match.TCP || udp && !match.UDP {
@@ -69,8 +91,12 @@ func compilePacketPolicy(rules []adapter.Rule, tag string, tcp, udp bool) packet
 	return p
 }
 
-func (p *packetPolicy) addPorts(match R.StaticPacketMatch, tcp, udp bool) bool {
+func (p *packetPolicy) addPorts(match R.StaticPacketMatch, tcp, udp, drop bool) bool {
 	start := len(p.ports)
+	action := commonEBPF.DecisionPass
+	if drop {
+		action = commonEBPF.DecisionIntercept
+	}
 	for _, interval := range match.Ports {
 		for n := max(1, int(interval[0])); n <= int(interval[1]); n++ {
 			// Inbound DNS policy owns port 53 on both transports.
@@ -78,10 +104,10 @@ func (p *packetPolicy) addPorts(match R.StaticPacketMatch, tcp, udp bool) bool {
 				continue
 			}
 			if tcp && match.TCP {
-				p.ports = append(p.ports, commonEBPF.PortDecision{Protocol: commonEBPF.ProtocolTCP, Port: uint16(n), Action: commonEBPF.DecisionPass})
+				p.ports = append(p.ports, commonEBPF.PortDecision{Protocol: commonEBPF.ProtocolTCP, Port: uint16(n), Action: action, DropIfSelected: drop})
 			}
 			if udp && match.UDP {
-				p.ports = append(p.ports, commonEBPF.PortDecision{Protocol: commonEBPF.ProtocolUDP, Port: uint16(n), Action: commonEBPF.DecisionPass})
+				p.ports = append(p.ports, commonEBPF.PortDecision{Protocol: commonEBPF.ProtocolUDP, Port: uint16(n), Action: action, DropIfSelected: drop})
 			}
 			if len(p.ports) > commonEBPF.TCPolicyPortCapacity {
 				p.ports = p.ports[:start]
@@ -92,7 +118,7 @@ func (p *packetPolicy) addPorts(match R.StaticPacketMatch, tcp, udp bool) bool {
 	return true
 }
 
-func (p packetPolicy) apply(scope *commonEBPF.ActionScope, shared bool) {
+func (p packetPolicy) apply(scope *commonEBPF.ActionScope, shared, tc bool) {
 	for _, prefix := range p.destinations {
 		scope.DestinationCIDR = append(scope.DestinationCIDR, commonEBPF.CIDRDecision{Prefix: prefix, Action: commonEBPF.DecisionPass})
 	}
@@ -118,8 +144,11 @@ func (p packetPolicy) apply(scope *commonEBPF.ActionScope, shared bool) {
 	for _, entry := range p.ports {
 		k := key{entry.Protocol, entry.Port}
 		if !seen[k] && len(seen) < commonEBPF.TCPolicyPortCapacity {
-			scope.DestinationPort = append(scope.DestinationPort, entry)
+			// A skipped drop on cgroup must still shadow later bypasses.
 			seen[k] = true
+			if tc || !entry.DropIfSelected {
+				scope.DestinationPort = append(scope.DestinationPort, entry)
+			}
 		}
 	}
 }

@@ -59,8 +59,8 @@ func TestStaticPacketBypass(t *testing.T) {
 		require.Contains(t, []uint16{443, 65534, 65535}, port.Port)
 	}
 	var local, shared commonEBPF.ActionScope
-	p.apply(&local, false)
-	p.apply(&shared, true)
+	p.apply(&local, false, false)
+	p.apply(&shared, true, true)
 	require.Empty(t, local.SourceCIDR)
 	require.Len(t, shared.SourceCIDR, 1)
 	i := Inbound{preMatch: p, dataPlanes: dataPlanePlan{local: dataPlaneCgroup}, fakeIPIPv4Prefix: netip.MustParsePrefix("198.18.0.0/15")}
@@ -108,4 +108,59 @@ func TestStaticPacketRuleSet(t *testing.T) {
 		require.Equal(t, tc.pure, pure)
 		require.Equal(t, tc.pure, len(prefixes) == 1)
 	}
+}
+
+func TestStaticPacketPortOrder(t *testing.T) {
+	drop := `{"network":"udp","port":443,"action":"reject","method":"drop"}`
+	pass := `{"port":443,"action":"bypass"}`
+	for _, tc := range []struct {
+		name          string
+		first, second string
+		wantDrop      bool
+	}{
+		{"drop first", drop, pass, true}, {"pass first", pass, drop, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := compilePacketPolicy(packetTestRules(t, nil, tc.first, tc.second, `{"ip_cidr":"203.0.113.0/24","action":"bypass"}`), "in", true, true)
+			require.Empty(t, p.destinations)
+			for _, plane := range []dataPlaneKind{dataPlaneCgroup, dataPlaneSocketAssign, dataPlanePacketRewrite} {
+				var scope commonEBPF.ActionScope
+				p.apply(&scope, plane == dataPlanePacketRewrite, plane != dataPlaneCgroup)
+				var tcp, udp int
+				for _, port := range scope.DestinationPort {
+					if port.Protocol == commonEBPF.ProtocolTCP {
+						tcp++
+						require.False(t, port.DropIfSelected)
+					} else {
+						udp++
+						require.Equal(t, tc.wantDrop, port.DropIfSelected)
+					}
+				}
+				require.Equal(t, 1, tcp)
+				if plane == dataPlaneCgroup && tc.wantDrop {
+					require.Zero(t, udp)
+				} else {
+					require.Equal(t, 1, udp)
+				}
+			}
+		})
+	}
+}
+
+func TestStaticPacketDropBoundaries(t *testing.T) {
+	for _, cfg := range []string{
+		`{"port":443,"action":"reject"}`,
+		`{"port":443,"action":"reject","no_drop":true}`,
+		`{"port":443,"domain":"example.com","action":"reject","method":"drop"}`,
+		`{"port":53,"action":"reject","method":"drop"}`,
+	} {
+		p := compilePacketPolicy(packetTestRules(t, nil, cfg), "in", true, true)
+		require.Empty(t, p.ports, cfg)
+	}
+	p := compilePacketPolicy(packetTestRules(t, nil, `{"port":443,"action":"reject","method":"drop"}`), "in", true, true)
+	scope := commonEBPF.ActionScope{DestinationPort: []commonEBPF.PortDecision{{Protocol: commonEBPF.ProtocolTCP, Port: 443, Action: commonEBPF.DecisionPass}}}
+	p.apply(&scope, false, true)
+	require.Len(t, scope.DestinationPort, 2)
+	require.False(t, scope.DestinationPort[0].DropIfSelected)
+	require.True(t, scope.DestinationPort[1].DropIfSelected)
 }
