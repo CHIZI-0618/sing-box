@@ -51,9 +51,7 @@ func newSharedRewrite(inbound *Inbound, options option.EBPFSharedOptions) *share
 	}
 	mapCapacity := effectiveSharedPacketRewriteMapCapacity(
 		defaultMapCapacity,
-		len(inbound.sharedBypassRules.ruleSets) > 0 ||
-			len(options.IncludeSourceCIDR) > 0 || len(options.ExcludeSourceCIDR) > 0 ||
-			len(options.IncludeMACAddress) > 0 || len(options.ExcludeMACAddress) > 0,
+		inbound.sharedBypassFlowCacheRequired(options),
 	)
 	shared := &sharedRewrite{
 		inbound:     inbound,
@@ -65,6 +63,16 @@ func newSharedRewrite(inbound *Inbound, options option.EBPFSharedOptions) *share
 		shared.udpNat = newUDPNATService(shared, shared.preparePacketConnection, inbound.udpTimeout)
 	}
 	return shared
+}
+
+func (i *Inbound) sharedBypassFlowCacheRequired(options option.EBPFSharedOptions) bool {
+	return i.sharedBypassPrivate ||
+		len(i.sharedBypassRules.ruleSets) > 0 ||
+		len(options.IncludeSourceCIDR) > 0 || len(options.ExcludeSourceCIDR) > 0 ||
+		len(options.IncludeMACAddress) > 0 || len(options.ExcludeMACAddress) > 0 ||
+		len(i.sharedIncludeMAC) > 0 || len(i.sharedExcludeMAC) > 0 ||
+		len(i.preMatch.destinations) > 0 || len(i.preMatch.sources) > 0 ||
+		len(i.preMatch.sourceMAC) > 0 || len(i.preMatch.sets) > 0
 }
 
 func effectiveSharedPacketRewriteMapCapacity(
