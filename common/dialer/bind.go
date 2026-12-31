@@ -51,10 +51,14 @@ func (d *DefaultDialer) Bind(interfaceName string, interfaceIndex int, local net
 	} else {
 		bound.bind6 = option.BindAddress{Addr: local}
 	}
+	bound.dialer.Control = d.baseControl
 	if d.bindInterface == "" {
 		bind := control.BindToInterface(nil, interfaceName, interfaceIndex)
 		bound.dialer.Control = control.Append(d.baseControl, bind)
 		bound.udpListener.Control = control.Append(d.udpListener.Control, bind)
 	}
+	// The original hook captured the unbound dialer's control chain.
+	bound.dialer.ControlContext = nil
+	appendEBPFSelfBypassDialer(d.networkManager, &bound.dialer.Dialer)
 	return bound
 }
