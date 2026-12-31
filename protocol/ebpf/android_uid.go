@@ -9,7 +9,6 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-tun"
 	E "github.com/sagernet/sing/common/exceptions"
-	"github.com/sagernet/sing/common/ranges"
 )
 
 const androidUserRange = 100000
@@ -40,16 +39,16 @@ func (i *Inbound) resolveAndroidUIDPolicy() error {
 	i.inspectAndroidPackages(packageManager, "include", i.androidUIDOptions.includePackage, warnSharedUID)
 	i.inspectAndroidPackages(packageManager, "exclude", i.androidUIDOptions.excludePackage, warnSharedUID)
 	tunOptions := tun.Options{
-		IncludeUID:         toTunUIDRanges(i.localPolicy.IncludeUID),
-		ExcludeUID:         toTunUIDRanges(i.localPolicy.ExcludeUID),
+		IncludeUID:         slices.Clone(i.localPolicy.IncludeUID),
+		ExcludeUID:         slices.Clone(i.localPolicy.ExcludeUID),
 		IncludeAndroidUser: slices.Clone(i.androidUIDOptions.includeAndroidUser),
 		IncludePackage:     slices.Clone(i.androidUIDOptions.includePackage),
 		ExcludePackage:     slices.Clone(i.androidUIDOptions.excludePackage),
 		Logger:             i.logger,
 	}
 	tunOptions.BuildAndroidRules(packageManager)
-	i.localPolicy.IncludeUID = fromTunUIDRanges(tunOptions.IncludeUID)
-	i.localPolicy.ExcludeUID = fromTunUIDRanges(tunOptions.ExcludeUID)
+	i.localPolicy.IncludeUID = tunOptions.IncludeUID
+	i.localPolicy.ExcludeUID = tunOptions.ExcludeUID
 	return nil
 }
 
@@ -79,20 +78,4 @@ func (i *Inbound) inspectAndroidPackages(packageManager tun.PackageManager, mode
 			"; eBPF UID policy applies to all of them",
 		)
 	}
-}
-
-func toTunUIDRanges(uidRanges []uidRange) []ranges.Range[uint32] {
-	converted := make([]ranges.Range[uint32], 0, len(uidRanges))
-	for _, uidRange := range uidRanges {
-		converted = append(converted, ranges.New(uidRange.Start, uidRange.End))
-	}
-	return converted
-}
-
-func fromTunUIDRanges(uidRanges []ranges.Range[uint32]) []uidRange {
-	converted := make([]uidRange, 0, len(uidRanges))
-	for _, item := range uidRanges {
-		converted = append(converted, uidRange{Start: item.Start, End: item.End})
-	}
-	return converted
 }

@@ -203,3 +203,15 @@ func TestPortActionsExplicitlyEncodeDNSStage(t *testing.T) {
 		}
 	}
 }
+
+func TestUIDRangeBoundaries(t *testing.T) {
+	// The application accepts the full uint32 domain, including its last UID.
+	all := uidRange{Start: 0, End: ^uint32(0)}
+	if got := normalizeUIDRanges([]uidRange{all, {Start: 50, End: 51}}); len(got) != 1 || got[0] != all {
+		t.Fatalf("overlap at maximum UID: %v", got)
+	}
+	original := uidRange{Start: 100, End: 200}
+	if got := subtractUIDRanges([]uidRange{original}, []uidRange{{Start: 1, End: 10}}); len(got) != 1 || got[0] != original {
+		t.Fatalf("unrelated exclusion expanded range: %v", got)
+	}
+}
