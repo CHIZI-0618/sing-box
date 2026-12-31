@@ -368,6 +368,7 @@ jobs:
           sudo gem install fpm
           sudo apt-get install -y debsigs
           cp .fpm_systemd .fpm
+          bash release/ebpf-systemd.sh >> .fpm
           fpm -t deb \
             --name "$NAME" \
             -v "$PKG_VERSION" \
@@ -386,6 +387,7 @@ jobs:
           sudo gem install fpm
           echo '%_rpmformat 4' > "$HOME/.rpmmacros"
           cp .fpm_systemd .fpm
+          bash release/ebpf-systemd.sh >> .fpm
           fpm -t rpm \
             --name "$NAME" \
             -v "$PKG_VERSION" \
@@ -408,6 +410,7 @@ jobs:
           sudo apt-get update || true
           sudo apt-get install -y libarchive-tools
           cp .fpm_pacman .fpm
+          bash release/ebpf-systemd.sh >> .fpm
           if [[ "$PKG_VERSION" == *"~"* ]]; then
             PKG_RELEASE="0.${PKG_VERSION#*"~"}"
           fi
