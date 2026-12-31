@@ -57,6 +57,8 @@ func (d *DefaultDialer) Bind(interfaceName string, interfaceIndex int, local net
 		bound.dialer.Control = control.Append(d.baseControl, bind)
 		bound.udpListener.Control = control.Append(d.udpListener.Control, bind)
 	}
+	// Preserve the effective binding for subsequent Bind calls without replaying socket hooks.
+	bound.baseControl = bound.dialer.Control
 	// The original hook captured the unbound dialer's control chain.
 	bound.dialer.ControlContext = nil
 	appendEBPFSelfBypassDialer(d.networkManager, &bound.dialer.Dialer)
