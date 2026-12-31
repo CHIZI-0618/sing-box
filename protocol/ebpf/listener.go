@@ -101,14 +101,15 @@ func (i *Inbound) startTCListeners() error {
 }
 
 type internalListenerSet struct {
-	access    sync.RWMutex
-	tcp4      *listener.Listener
-	tcp6      *listener.Listener
-	udp4      *listener.Listener
-	udp6      *listener.Listener
-	udp4Batch udpio.OOBPacketBatchWriter
-	udp6Batch udpio.OOBPacketBatchWriter
-	port      uint16
+	unregister []func() error
+	access     sync.RWMutex
+	tcp4       *listener.Listener
+	tcp6       *listener.Listener
+	udp4       *listener.Listener
+	udp6       *listener.Listener
+	udp4Batch  udpio.OOBPacketBatchWriter
+	udp6Batch  udpio.OOBPacketBatchWriter
+	port       uint16
 }
 
 func (s *internalListenerSet) start(
@@ -117,7 +118,7 @@ func (s *internalListenerSet) start(
 	enableIPv4 bool,
 	enableIPv6 bool,
 	newListener func(network string, ipv6 bool, port uint16) *listener.Listener,
-	register ...func(*listener.Listener) error,
+	register ...func(*listener.Listener) (func() error, error),
 ) error {
 	s.access.Lock()
 	defer s.access.Unlock()
@@ -152,8 +153,12 @@ func (s *internalListenerSet) start(
 			return E.Errors(err, common.Close(current))
 		}
 		if len(register) > 0 && register[0] != nil {
-			if err := register[0](current); err != nil {
+			unregister, err := register[0](current)
+			if err != nil {
 				return E.Errors(err, common.Close(current))
+			}
+			if unregister != nil {
+				s.unregister = append(s.unregister, unregister)
 			}
 		}
 		// Publish only a fully started and registered listener. On failure the
@@ -189,10 +194,6 @@ func (s *internalListenerSet) start(
 }
 
 func (s *internalListenerSet) close() error {
-	return s.closeWithCleanup(nil)
-}
-
-func (s *internalListenerSet) closeWithCleanup(cleanup func(*listener.Listener) error) error {
 	s.access.Lock()
 	defer s.access.Unlock()
 	listeners := []*listener.Listener{s.tcp4, s.tcp6, s.udp4, s.udp6}
@@ -204,11 +205,12 @@ func (s *internalListenerSet) closeWithCleanup(cleanup func(*listener.Listener) 
 	s.udp6Batch = nil
 	s.port = 0
 	var closeErr error
+	for index := len(s.unregister) - 1; index >= 0; index-- {
+		closeErr = E.Errors(closeErr, s.unregister[index]())
+	}
+	s.unregister = nil
 	for _, current := range listeners {
 		if current != nil {
-			if cleanup != nil {
-				closeErr = E.Errors(closeErr, cleanup(current))
-			}
 			closeErr = E.Errors(closeErr, common.Close(current))
 		}
 	}

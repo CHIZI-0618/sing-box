@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"syscall"
 	"testing"
+
+	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 
 	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/log"
@@ -101,13 +104,61 @@ func TestInternalListenerRegistrationFailureDoesNotRetainClosedSlot(t *testing.T
 			DisablePacketOutput: true,
 			DisableLog:          true,
 		})
-	}, func(*listener.Listener) error {
-		return wantErr
+	}, func(*listener.Listener) (func() error, error) {
+		return nil, wantErr
 	})
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("start error = %v, want %v", err, wantErr)
 	}
 	if !listeners.isClosed() || listeners.port != 0 {
 		t.Fatal("failed listener registration left a closed listener published")
+	}
+}
+
+type listenerRegistryTest struct {
+	commonEBPF.SocketRegistry
+	registered int
+	failSecond bool
+	removed    []uint64
+	cleanupErr error
+}
+
+func (*listenerRegistryTest) NeedsUserspaceRegistration() bool { return true }
+func (*listenerRegistryTest) NeedsUserspaceUnregister() bool   { return true }
+func (r *listenerRegistryTest) RegisterSocket(_ syscall.RawConn) (commonEBPF.SocketRegistration, error) {
+	r.registered++
+	if r.failSecond && r.registered == 2 {
+		return commonEBPF.SocketRegistration{}, syscall.ENOSPC
+	}
+	return commonEBPF.SocketRegistration{Cookie: uint64(10 + r.registered)}, nil
+}
+func (r *listenerRegistryTest) UnregisterCookie(cookie uint64) error {
+	r.removed = append(r.removed, cookie)
+	return r.cleanupErr
+}
+
+func TestInternalListenerRegistrationOwnership(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		var listeners internalListenerSet
+		registry := &listenerRegistryTest{failSecond: partial, cleanupErr: errors.New("cleanup failed")}
+		err := listeners.start(true, true, true, false, func(network string, _ bool, port uint16) *listener.Listener {
+			return listener.New(listener.Options{Context: t.Context(), Logger: log.NewNOPFactory().Logger(), Network: []string{network}, Listen: option.ListenOptions{Listen: common.Ptr(badoption.Addr(netip.MustParseAddr("127.0.0.1"))), ListenPort: port}, DisablePacketOutput: true, DisableLog: true, DisableSelfBypass: true})
+		}, func(l *listener.Listener) (func() error, error) { return registerInternalListener(registry, l) })
+		if (partial && !errors.Is(err, syscall.ENOSPC)) || (!partial && err != nil) {
+			t.Fatal(err)
+		}
+		if err = listeners.close(); !errors.Is(err, registry.cleanupErr) {
+			t.Fatalf("lost unregister error: %v", err)
+		}
+		if err = listeners.close(); err != nil {
+			t.Fatal(err)
+		}
+		if partial {
+			if len(registry.removed) != 1 || registry.removed[0] != 11 {
+				t.Fatalf("rollback %v", registry.removed)
+			}
+		} else if len(registry.removed) != 2 || registry.removed[0] != 12 || registry.removed[1] != 11 {
+			t.Fatalf("close %v", registry.removed)
+		}
 	}
 }

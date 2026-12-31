@@ -65,7 +65,7 @@ type Options struct {
 	OOBPacketHandler         adapter.OOBPacketHandler
 	ThreadUnsafePacketWriter bool
 	DisablePacketOutput      bool
-	// Internal redirect sockets must remain visible to the eBPF data plane.
+	// Skip automatic registration when the socket owner manages self-bypass.
 	DisableSelfBypass bool
 	DisableLog        bool
 	SetSystemProxy    bool

@@ -195,7 +195,7 @@ func (s *sharedRewrite) Close() error {
 }
 
 func (s *sharedRewrite) closeListeners() error {
-	return s.listeners.closeWithCleanup(s.inbound.unregisterListenerSockets)
+	return s.listeners.close()
 }
 
 func (s *sharedRewrite) IsClosed() bool {

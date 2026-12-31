@@ -24,39 +24,7 @@ import (
 )
 
 func (i *Inbound) closeListeners() error {
-	return E.Errors(
-		i.listeners.closeWithCleanup(i.unregisterListenerSockets),
-		i.tcListeners.closeWithCleanup(i.unregisterListenerSockets),
-	)
-}
-
-func (i *Inbound) unregisterListenerSockets(current *listener.Listener) error {
-	if i.selfBypass == nil || !i.selfBypass.NeedsUserspaceUnregister() {
-		return nil
-	}
-	var unregisterErr error
-	unregister := func(conn syscall.Conn) {
-		rawConn, err := conn.SyscallConn()
-		if err != nil {
-			unregisterErr = E.Errors(unregisterErr, err)
-			return
-		}
-		cookie, err := i.selfBypass.SocketCookie(rawConn)
-		if err != nil {
-			unregisterErr = E.Errors(unregisterErr, err)
-			return
-		}
-		unregisterErr = E.Errors(unregisterErr, i.selfBypass.UnregisterSocket(commonEBPF.SocketRegistration{Cookie: cookie}))
-	}
-	if tcpListener := current.TCPListener(); tcpListener != nil {
-		if conn, loaded := tcpListener.(syscall.Conn); loaded {
-			unregister(conn)
-		}
-	}
-	if udpConn := current.UDPConn(); udpConn != nil {
-		unregister(udpConn)
-	}
-	return unregisterErr
+	return E.Errors(i.listeners.close(), i.tcListeners.close())
 }
 
 func (i *Inbound) NewConnection(
@@ -247,42 +215,33 @@ func (i *Inbound) socketControl(ipv6Listener bool) control.Func {
 	}
 }
 
-func (i *Inbound) registerListenerSocket(current *listener.Listener) error {
+func (i *Inbound) registerListenerSocket(current *listener.Listener) (func() error, error) {
 	if !i.selfBypassNeedsSocketRegistration() {
-		return nil
+		return nil, nil
 	}
-	var registerErr error
-	var registered []commonEBPF.SocketRegistration
-	register := func(conn syscall.Conn) {
-		if registerErr != nil {
-			return
+	return registerInternalListener(i.selfBypass, current)
+}
+
+// The listener set creates one socket per family and transport. Retain the
+// exact registration and its owner even if the active backend later changes.
+func registerInternalListener(registry commonEBPF.SocketRegistry, current *listener.Listener) (func() error, error) {
+	var registration commonEBPF.SocketRegistration
+	var err error
+	if tcp := current.TCPListener(); tcp != nil {
+		socket, ok := tcp.(syscall.Conn)
+		if !ok {
+			return nil, E.New("eBPF TCP listener does not expose syscall.Conn")
 		}
-		rawConn, err := conn.SyscallConn()
-		if err != nil {
-			registerErr = err
-			return
-		}
-		var registration commonEBPF.SocketRegistration
-		if registration, registerErr = i.selfBypass.RegisterSocket(rawConn); registerErr == nil && registration.Active() {
-			registered = append(registered, registration)
-		}
+		registration, err = commonEBPF.RegisterListener(registry, socket)
+	} else if udp := current.UDPConn(); udp != nil {
+		registration, err = commonEBPF.RegisterPacketConn(registry, udp)
+	} else {
+		return nil, E.New("eBPF listener has no bound socket")
 	}
-	if tcpListener := current.TCPListener(); tcpListener != nil {
-		if conn, loaded := tcpListener.(syscall.Conn); loaded {
-			register(conn)
-		} else {
-			return E.New("eBPF TCP listener does not expose syscall.Conn")
-		}
+	if err != nil || !registration.Active() || !registry.NeedsUserspaceUnregister() {
+		return nil, err
 	}
-	if udpConn := current.UDPConn(); udpConn != nil {
-		register(udpConn)
-	}
-	if registerErr != nil {
-		for index := len(registered) - 1; index >= 0; index-- {
-			registerErr = E.Errors(registerErr, i.selfBypass.UnregisterSocket(registered[index]))
-		}
-	}
-	return registerErr
+	return func() error { return registry.UnregisterCookie(registration.Cookie) }, nil
 }
 
 // selfBypassNeedsSocketRegistration reports whether listener sockets need
