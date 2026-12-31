@@ -639,7 +639,7 @@ func (c *udpNATConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
 		return M.Socksaddr{}, err
 	}
 	defer packet.buffer.Release()
-	if buffer.IsFull() {
+	if buffer.IsFull() || (packet.buffer != nil && packet.buffer.Len() > buffer.FreeLen()) {
 		err = io.ErrShortBuffer
 	} else if packet.buffer != nil {
 		_, err = buffer.Write(packet.buffer.Bytes())

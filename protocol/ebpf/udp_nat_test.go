@@ -738,6 +738,16 @@ func TestUDPNATReadPacketEmptyDatagram(t *testing.T) {
 	}
 
 	service.NewPacket(key, [][]byte{[]byte("ping")}, source, destination, nil)
+	shortBuffer := buf.With(make([]byte, 4))
+	shortBuffer.Resize(1, 0)
+	if _, err := conn.ReadPacket(shortBuffer); !errors.Is(err, io.ErrShortBuffer) {
+		t.Fatalf("ReadPacket into short buffer error = %v, want io.ErrShortBuffer", err)
+	}
+	if shortBuffer.Len() != 0 {
+		t.Fatalf("ReadPacket short buffer modified len = %d, want 0", shortBuffer.Len())
+	}
+
+	service.NewPacket(key, [][]byte{[]byte("ping")}, source, destination, nil)
 	buffer.Resize(8, 0)
 	readDest, err = conn.ReadPacket(buffer)
 	if err != nil {
