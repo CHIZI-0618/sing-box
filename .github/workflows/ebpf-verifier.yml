@@ -33,6 +33,7 @@ on:
       - 'route/network*.go'
       - 'route/packet_sniff_test.go'
       - 'route/route.go'
+      - 'service/derp/service*.go'
       - '!**.md'
 
 concurrency:
@@ -54,12 +55,15 @@ jobs:
 
       # Sniffing and UDP session handling must also work without an eBPF inbound.
       - name: Test non-eBPF integration build
-        run: go test ./adapter ./common/dialer ./common/udpio ./daemon ./route
+        run: |
+          go test ./adapter ./common/dialer ./common/udpio ./daemon ./route
+          go test -tags with_tailscale ./service/derp
 
       - name: Test sing-box integration
         run: |
           go test -tags with_ebpf \
             ./adapter ./common/dialer ./common/listener ./common/udpio ./internal/ebpfcleanup ./protocol/ebpf ./protocol/ikev2 ./protocol/openvpn ./route ./daemon ./cmd/sing-box .
+          go test -count=1 -race -tags with_ebpf,with_tailscale ./service/derp
           go test -run '^$' -tags with_ebpf,with_tailscale,with_wireguard ./protocol/tailscale ./protocol/wireguard
 
       # sing-ebpf carries the generated objects, verifier checks, map layout
