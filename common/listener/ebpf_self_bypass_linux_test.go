@@ -150,6 +150,32 @@ func TestListenerUDPEBPFSelfBypassLifecycle(t *testing.T) {
 		_ = packetConn.Close()
 	})
 
+	t.Run("listen_packet_with_cleanup_transfers_ownership_to_caller", func(t *testing.T) {
+		registry := newTestListenerSelfBypassRegistry(true)
+		ctx := service.ContextWith[adapter.NetworkManager](t.Context(), &testListenerSelfBypassNetworkManager{registry: registry})
+		instance := New(Options{
+			Context:    ctx,
+			Logger:     log.NewNOPFactory().Logger(),
+			DisableLog: true,
+		})
+		packetConn, cleanup, err := instance.ListenPacketWithCleanup(net.ListenConfig{}, t.Context(), "udp4", "127.0.0.1:0")
+		require.NoError(t, err)
+		_, isRawUDPConn := packetConn.(*net.UDPConn)
+		require.True(t, isRawUDPConn)
+		require.NotNil(t, cleanup)
+		require.Equal(t, 1, registry.registerCalls)
+		require.Empty(t, instance.ebpfCleanups)
+
+		cleanup()
+		cleanup()
+		require.NoError(t, packetConn.Close())
+		require.Equal(t, 1, registry.unregisterCalls)
+		require.Equal(t, []bool{true}, registry.unregisterFDAlive)
+
+		require.NoError(t, instance.Close())
+		require.Equal(t, 1, registry.unregisterCalls)
+	})
+
 	t.Run("disable_packet_output_skips_internal_ebpf_redirect_listeners", func(t *testing.T) {
 		registry := newTestListenerSelfBypassRegistry(true)
 		ctx := service.ContextWith[adapter.NetworkManager](t.Context(), &testListenerSelfBypassNetworkManager{registry: registry})
