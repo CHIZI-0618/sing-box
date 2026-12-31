@@ -91,6 +91,20 @@ func (l *Listener) ListenUDPWithConfig(listenConfig net.ListenConfig) (net.Packe
 }
 
 func (l *Listener) ListenPacket(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, error) {
+	packetConn, cleanup, err := l.ListenPacketWithCleanup(listenConfig, ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	l.addEBPFCleanup(cleanup)
+	return packetConn, nil
+}
+
+// ListenPacketWithCleanup binds a packet socket like ListenPacket, but returns
+// any eBPF self-bypass cleanup callback directly to the caller instead of
+// binding its lifetime to Listener.Close. Callers that close short-lived or
+// session-scoped UDP sockets before Listener.Close should invoke cleanup before
+// closing the socket so the cookie is unregistered while the FD is still open.
+func (l *Listener) ListenPacketWithCleanup(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, func(), error) {
 	packetConn, err := ListenNetworkNamespace[net.PacketConn](l.ctx, l.listenOptions.NetNs, func() (net.PacketConn, error) {
 		listenConfig.Control = control.Append(listenConfig.Control, control.UDPSocketBuffer(UDPSocketBufferSize()))
 		if l.listenOptions.BindInterface != "" {
@@ -105,19 +119,20 @@ func (l *Listener) ListenPacket(listenConfig net.ListenConfig, ctx context.Conte
 		return listenConfig.ListenPacket(ctx, network, address)
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var cleanup func()
 	if !l.disablePacketOutput && l.listenOptions.NetNs == "" {
 		if rawUDPConn, ok := packetConn.(*net.UDPConn); ok {
-			cleanup, registerErr := registerEBPFSelfBypassUDP(l.ctx, rawUDPConn)
+			var registerErr error
+			cleanup, registerErr = registerEBPFSelfBypassUDP(l.ctx, rawUDPConn)
 			if registerErr != nil {
 				_ = packetConn.Close()
-				return nil, registerErr
+				return nil, nil, registerErr
 			}
-			l.addEBPFCleanup(cleanup)
 		}
 	}
-	return packetConn, nil
+	return packetConn, cleanup, nil
 }
 
 func (l *Listener) UDPAddr() M.Socksaddr {
