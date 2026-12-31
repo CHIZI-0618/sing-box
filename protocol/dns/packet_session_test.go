@@ -1,4 +1,4 @@
-package udpio
+package dns
 
 import (
 	"context"
@@ -54,12 +54,12 @@ func TestPacketSessionNativeCancellation(t *testing.T) {
 			defer cancel()
 			conn := &sessionTestConn{timeout: idle, closed: make(chan struct{}), readStarted: make(chan struct{})}
 			writeErr := errors.New("write error")
-			err := RunPacketSession(ctx, conn, conn, 10*time.Second, func(s *PacketSession) error {
+			err := runPacketSession(ctx, conn, conn, 10*time.Second, func(s *packetSession, cancel context.CancelCauseFunc) error {
 				go func() {
 					select {
 					case <-conn.readStarted:
 						s.Update()
-						s.Cancel(writeErr)
+						cancel(writeErr)
 					case <-ctx.Done():
 					}
 				}()
@@ -92,7 +92,7 @@ func TestPacketSessionFallbackInterruptsWaiter(t *testing.T) {
 				input = struct{ N.PacketConn }{conn}
 			}
 			const idle = 10 * time.Millisecond
-			err := RunPacketSession(ctx, input, conn, idle, func(s *PacketSession) error {
+			err := runPacketSession(ctx, input, conn, idle, func(s *packetSession, _ context.CancelCauseFunc) error {
 				s.Update()
 				_, _, err := s.WaitReadPacket()
 				return err

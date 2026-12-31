@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/udpio"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing/common"
@@ -173,7 +172,7 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 	frontHeadroom := N.CalculateFrontHeadroom(conn)
 	rearHeadroom := N.CalculateRearHeadroom(conn)
 	var writeAccess sync.Mutex
-	return udpio.RunPacketSession(ctx, conn, readWaiter, C.DNSTimeout, func(session *udpio.PacketSession) error {
+	return runPacketSession(ctx, conn, readWaiter, C.DNSTimeout, func(session *packetSession, cancel context.CancelCauseFunc) error {
 		defer func() { N.ReleaseMultiPacketBuffer(cached) }()
 		for {
 			var (
@@ -193,13 +192,13 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 				destination = packet.Destination
 				N.PutPacketBuffer(packet)
 				if err != nil {
-					session.Cancel(err)
+					cancel(err)
 					return err
 				}
 			} else {
 				buffer, destination, err = session.WaitReadPacket()
 				if err != nil {
-					session.Cancel(err)
+					cancel(err)
 					return err
 				}
 				for _, counter := range readCounters {
@@ -208,7 +207,7 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 				err = message.Unpack(buffer.Bytes())
 				buffer.Release()
 				if err != nil {
-					session.Cancel(err)
+					cancel(err)
 					return err
 				}
 				session.Update()
@@ -216,20 +215,20 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 			metadataInQuery := metadata
 			router.ExchangeAsync(adapter.WithContext(ctx, &metadataInQuery), &message, adapter.DNSQueryOptions{}, func(response *mDNS.Msg, err error) {
 				if err != nil {
-					session.Cancel(err)
+					cancel(err)
 					return
 				}
 				session.Update()
 				responseBuffer, truncateErr := dns.TruncateDNSMessage(&message, response, frontHeadroom, rearHeadroom)
 				if truncateErr != nil {
-					session.Cancel(truncateErr)
+					cancel(truncateErr)
 					return
 				}
 				writeAccess.Lock()
 				writeErr := conn.WritePacket(responseBuffer, destination)
 				writeAccess.Unlock()
 				if writeErr != nil {
-					session.Cancel(writeErr)
+					cancel(writeErr)
 				}
 			})
 		}

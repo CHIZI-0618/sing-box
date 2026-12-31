@@ -1,4 +1,4 @@
-package udpio
+package dns
 
 import (
 	"context"
@@ -11,42 +11,45 @@ import (
 	"github.com/sagernet/sing/common/task"
 )
 
-// PacketSession owns one reader. Asynchronous writers may call Update and
-// Cancel concurrently with WaitReadPacket.
-type PacketSession struct {
+// A native idle timer can replace the DNS timer only if a blocked read also
+// observes context cancellation and returns an owned datagram on success.
+type contextPacketReader interface {
+	canceler.PacketConn
+	ReadPacketContext(ctx context.Context, deadline time.Time) (*buf.Buffer, M.Socksaddr, error)
+}
+
+// packetSession owns one reader. Asynchronous writers may call Update
+// concurrently with WaitReadPacket.
+type packetSession struct {
 	ctx     context.Context
-	cancel  context.CancelCauseFunc
-	reader  ContextPacketReader
+	reader  contextPacketReader
 	waiter  N.PacketReadWaiter
 	timeout *canceler.Instance
 }
 
-// RunPacketSession closes conn when the loop ends. Only use a connection's
+// runPacketSession closes conn when the loop ends. Only use a connection's
 // own idle timer when the same connection can also interrupt a blocked read.
 // Never unwrap a connection to discover these capabilities: a wrapper can
 // impose its own read, accounting or cancellation semantics.
-func RunPacketSession(ctx context.Context, conn N.PacketConn, waiter N.PacketReadWaiter, idle time.Duration, run func(*PacketSession) error) error {
+func runPacketSession(ctx context.Context, conn N.PacketConn, waiter N.PacketReadWaiter, idle time.Duration, run func(*packetSession, context.CancelCauseFunc) error) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	session := &PacketSession{ctx: ctx, cancel: cancel, waiter: waiter}
-	if reader, ok := conn.(interface {
-		ContextPacketReader
-		canceler.PacketConn
-	}); ok {
+	session := &packetSession{ctx: ctx, waiter: waiter}
+	if reader, ok := conn.(contextPacketReader); ok {
 		if current := reader.Timeout(); (current > 0 && current <= idle) || reader.SetTimeout(idle) {
 			session.reader = reader
 			defer conn.Close()
-			return run(session)
+			return run(session, cancel)
 		}
 	}
 	session.timeout = canceler.New(ctx, cancel, idle)
 	var group task.Group
-	group.Append0(func(context.Context) error { return run(session) })
+	group.Append0(func(context.Context) error { return run(session, cancel) })
 	group.Cleanup(func() { conn.Close() })
 	return group.Run(ctx)
 }
 
-func (s *PacketSession) WaitReadPacket() (*buf.Buffer, M.Socksaddr, error) {
+func (s *packetSession) WaitReadPacket() (*buf.Buffer, M.Socksaddr, error) {
 	if s.reader != nil {
 		return s.reader.ReadPacketContext(s.ctx, time.Time{})
 	}
@@ -54,12 +57,8 @@ func (s *PacketSession) WaitReadPacket() (*buf.Buffer, M.Socksaddr, error) {
 }
 
 // Update marks activity for connections without a native idle timer.
-func (s *PacketSession) Update() {
+func (s *packetSession) Update() {
 	if s.timeout != nil {
 		s.timeout.Update()
 	}
-}
-
-func (s *PacketSession) Cancel(err error) {
-	s.cancel(err)
 }

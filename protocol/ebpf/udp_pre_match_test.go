@@ -12,7 +12,6 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/sniff"
-	"github.com/sagernet/sing-box/common/udpio"
 	C "github.com/sagernet/sing-box/constant"
 	dnsOutbound "github.com/sagernet/sing-box/protocol/dns"
 	"github.com/sagernet/sing/common/buf"
@@ -41,26 +40,25 @@ func newPacketTestService(t testing.TB, writer N.PacketWriter, timeout time.Dura
 
 func TestPacketContextRead(t *testing.T) {
 	conn := newPacketTestService(t, udpNATTestWriter{}, time.Minute)()
-	var reader udpio.ContextPacketReader = conn
 	dst := M.ParseSocksaddr("192.0.2.1:443")
 	packet := buf.NewSize(128)
 	conn.newPacketBuffer(packet, dst)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := reader.ReadPacketContext(ctx, time.Time{})
+	_, _, err := conn.ReadPacketContext(ctx, time.Time{})
 	require.ErrorIs(t, err, context.Canceled)
-	_, _, err = reader.ReadPacketContext(t.Context(), time.Now().Add(-time.Second))
+	_, _, err = conn.ReadPacketContext(t.Context(), time.Now().Add(-time.Second))
 	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
-	got, destination, err := reader.ReadPacketContext(t.Context(), time.Now().Add(time.Second))
+	got, destination, err := conn.ReadPacketContext(t.Context(), time.Now().Add(time.Second))
 	require.NoError(t, err)
 	require.Same(t, packet, got)
 	require.Equal(t, dst, destination)
 	require.Zero(t, conn.service.queuedBytes.Load())
 	got.Release()
-	_, _, err = reader.ReadPacketContext(t.Context(), time.Now().Add(time.Millisecond))
+	_, _, err = conn.ReadPacketContext(t.Context(), time.Now().Add(time.Millisecond))
 	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
 	require.NoError(t, conn.Close())
-	_, _, err = reader.ReadPacketContext(t.Context(), time.Time{})
+	_, _, err = conn.ReadPacketContext(t.Context(), time.Time{})
 	require.ErrorIs(t, err, io.ErrClosedPipe)
 }
 
@@ -122,12 +120,16 @@ func TestPacketDNSDestinations(t *testing.T) {
 			first, second := M.ParseSocksaddr("192.0.2.1:53"), M.ParseSocksaddr("[2001:db8::2]:53")
 			cached := N.NewPacketBuffer()
 			cached.Buffer, cached.Destination = buf.As(query), first
-			conn.newPacketBuffer(buf.As(query), second)
 			done := make(chan error, 1)
 			go func() {
 				done <- dnsOutbound.NewDNSPacketConnection(ctx, packetDNSRouter{}, input, []*N.PacketBuffer{cached}, adapter.InboundContext{})
 			}()
-			for _, dst := range []M.Socksaddr{first, second} {
+			for i, dst := range []M.Socksaddr{first, second} {
+				if i == 1 {
+					// Only enqueue after the cached reply. The second request
+					// must exercise the session reader, including counters.
+					conn.newPacketBuffer(buf.As(query), second)
+				}
 				select {
 				case reply := <-replies:
 					require.Equal(t, dst, reply)
@@ -153,6 +155,38 @@ func TestPacketDNSDestinations(t *testing.T) {
 			require.True(t, conn.isClosed())
 		})
 	}
+}
+
+func TestPacketDNSIdleClose(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	replies := make(chan M.Socksaddr, 1)
+	conn := newPacketTestService(t, packetDNSWriter{replies: replies}, 250*time.Millisecond)()
+	dst := M.ParseSocksaddr("192.0.2.1:53")
+	conn.newPacketBuffer(buf.As(packetDNSQuery(t)), dst)
+	err := dnsOutbound.NewDNSPacketConnection(ctx, packetDNSRouter{}, conn, nil, adapter.InboundContext{})
+	require.NoError(t, ctx.Err())
+	require.ErrorIs(t, err, io.ErrClosedPipe)
+	require.True(t, conn.isClosed())
+	require.Zero(t, conn.service.queuedBytes.Load())
+	select {
+	case reply := <-replies:
+		require.Equal(t, dst, reply)
+	default:
+		t.Fatal("session expired without a reply")
+	}
+}
+
+func TestPacketDNSMalformedCacheReleased(t *testing.T) {
+	conn := newPacketTestService(t, udpNATTestWriter{}, time.Minute)()
+	cached := []*N.PacketBuffer{N.NewPacketBuffer(), N.NewPacketBuffer()}
+	first, pending := buf.NewSize(64), buf.NewSize(64)
+	cached[0].Buffer, cached[1].Buffer = first, pending
+	err := dnsOutbound.NewDNSPacketConnection(t.Context(), packetDNSRouter{}, conn, cached, adapter.InboundContext{})
+	require.Error(t, err)
+	require.True(t, conn.isClosed())
+	require.Zero(t, first.Cap())
+	require.Zero(t, pending.Cap())
 }
 
 func TestPacketDNSWriteFailure(t *testing.T) {
@@ -195,7 +229,9 @@ func BenchmarkUDPFirstPacketDNS(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				// Reuse the empty queue to isolate first-read cost from session setup.
+				conn.packetAccess.Lock()
 				conn.firstRead = false
+				conn.packetAccess.Unlock()
 				conn.newPacketBuffer(buf.As(query), dst)
 				var packet *N.PacketBuffer
 				if name == "cache" {
@@ -219,27 +255,70 @@ func BenchmarkUDPFirstPacketDNS(b *testing.B) {
 	}
 }
 
-// Include session creation, one local reply and teardown. End both paths
-// through the same writer error without waiting for an idle timeout.
+type benchmarkDNSWriter struct {
+	left   int
+	cancel context.CancelFunc
+}
+
+func (w *benchmarkDNSWriter) WritePacket(buffer *buf.Buffer, _ M.Socksaddr) error {
+	buffer.Release()
+	if w.cancel == nil {
+		return io.ErrClosedPipe
+	}
+	w.left--
+	if w.left == 0 {
+		w.cancel()
+	}
+	return nil
+}
+
+// Decline the shorter DNS timeout without changing the read method set or
+// allocating an extra multi-interface wrapper on the standard path.
+type standardDNSConn struct{ *udpNATConn }
+
+func (standardDNSConn) SetTimeout(time.Duration) bool { return false }
+
+// Both paths include setup, synchronous replies and teardown.
 func BenchmarkUDPDNSSession(b *testing.B) {
-	for _, name := range []string{"standard", "queue"} {
-		b.Run(name, func(b *testing.B) {
-			open := newPacketTestService(b, packetDNSWriter{err: io.ErrClosedPipe}, time.Minute)
-			dst := M.ParseSocksaddr("192.0.2.1:53")
-			query := packetDNSQuery(b)
-			b.ReportAllocs()
-			for b.Loop() {
-				conn := open()
-				conn.newPacketBuffer(buf.As(query), dst)
-				var input N.PacketConn = conn
-				if name == "standard" {
-					input = struct {
-						N.PacketConn
-						N.PacketReadWaiter
-					}{conn, conn}
+	for _, tc := range []struct {
+		name    string
+		packets int
+		fail    bool
+	}{
+		{"write_error", 1, true},
+		{"one", 1, false},
+		{"sixteen", 16, false},
+	} {
+		for _, mode := range []string{"standard", "queue"} {
+			b.Run(tc.name+"/"+mode, func(b *testing.B) {
+				writer := &benchmarkDNSWriter{}
+				open := newPacketTestService(b, writer, time.Minute)
+				dst := M.ParseSocksaddr("192.0.2.1:53")
+				query := packetDNSQuery(b)
+				b.ReportAllocs()
+				for b.Loop() {
+					ctx := b.Context()
+					if !tc.fail {
+						ctx, writer.cancel = context.WithCancel(ctx)
+						writer.left = tc.packets
+					}
+					conn := open()
+					for range tc.packets {
+						conn.newPacketBuffer(buf.As(query), dst)
+					}
+					var input N.PacketConn = conn
+					if mode == "standard" {
+						input = standardDNSConn{conn}
+					}
+					_ = dnsOutbound.NewDNSPacketConnection(ctx, packetDNSRouter{}, input, nil, adapter.InboundContext{})
+					if writer.cancel != nil {
+						writer.cancel()
+					}
+					if writer.left != 0 || !conn.isClosed() {
+						b.Fatal("incomplete DNS session")
+					}
 				}
-				_ = dnsOutbound.NewDNSPacketConnection(b.Context(), packetDNSRouter{}, input, nil, adapter.InboundContext{})
-			}
-		})
+			})
+		}
 	}
 }
