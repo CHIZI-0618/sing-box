@@ -53,12 +53,13 @@ func (l *Listener) addEBPFCleanup(cleanup func()) {
 		return
 	}
 	l.ebpfAccess.Lock()
-	defer l.ebpfAccess.Unlock()
 	if l.shutdown.Load() {
+		l.ebpfAccess.Unlock()
 		cleanup()
 		return
 	}
 	l.ebpfCleanups = append(l.ebpfCleanups, cleanup)
+	l.ebpfAccess.Unlock()
 }
 
 func (l *Listener) runEBPFCleanups() {

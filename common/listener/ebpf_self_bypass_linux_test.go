@@ -197,6 +197,19 @@ func TestListenerUDPEBPFSelfBypassLifecycle(t *testing.T) {
 		require.Equal(t, 0, registry.unregisterCalls)
 	})
 
+	t.Run("late_registration_during_shutdown", func(t *testing.T) {
+		instance := New(Options{})
+		require.NoError(t, instance.Close())
+		var calls int
+		instance.addEBPFCleanup(func() {
+			require.True(t, instance.ebpfAccess.TryLock())
+			instance.ebpfAccess.Unlock()
+			calls++
+		})
+		require.NoError(t, instance.Close())
+		require.Equal(t, 1, calls)
+	})
+
 	t.Run("output_and_namespace_are_independent", func(t *testing.T) {
 		registry := newTestListenerSelfBypassRegistry(true)
 		ctx := service.ContextWith[adapter.NetworkManager](t.Context(), &testListenerSelfBypassNetworkManager{registry: registry})
