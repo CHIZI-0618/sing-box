@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing/service"
 )
 
 func (s *StartedService) GetEBPFDiagnostics(ctx context.Context, request *EBPFDiagnosticsRequest) (*EBPFDiagnosticsResponse, error) {
@@ -17,10 +18,11 @@ func (s *StartedService) GetEBPFDiagnostics(ctx context.Context, request *EBPFDi
 		return nil, os.ErrInvalid
 	}
 	response := &EBPFDiagnosticsResponse{SchemaVersion: adapter.EBPFDiagnosticsSchemaVersion}
-	if s.instance.inboundManager == nil {
+	manager := service.FromContext[adapter.InboundManager](s.instance.ctx)
+	if manager == nil {
 		return response, nil
 	}
-	for _, inbound := range s.instance.inboundManager.Inbounds() {
+	for _, inbound := range manager.Inbounds() {
 		provider, loaded := inbound.(adapter.EBPFDiagnosticsProvider)
 		if !loaded {
 			continue

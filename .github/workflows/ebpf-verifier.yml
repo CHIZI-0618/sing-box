@@ -17,6 +17,7 @@ on:
       - 'common/process/**'
       - 'common/udpio/**'
       - 'daemon/instance.go'
+      - 'daemon/ebpf_diagnostics.*'
       - 'daemon/started_service*.go'
       - 'daemon/started_service.proto'
       - 'dns/transport/fakeip/store_ebpf.go'

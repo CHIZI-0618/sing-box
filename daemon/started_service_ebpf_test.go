@@ -8,6 +8,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing/service"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -163,10 +164,12 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 				Mechanism:      "tcx",
 				Slot:           2,
 			}},
-			Counters: adapter.EBPFCounters{TCSharedFragmentPasses: 9,
+			Counters: adapter.EBPFCounters{
+				TCSharedFragmentPasses: 9,
 				TCReturnUpdateFailures: 2, TCReturnConflicts: 3, TCReturnLookupFailures: 4,
 				TCReturnFlowMissing: 1, TCReturnGenerationMismatch: 1, TCReturnFragmentMissing: 1, TCReturnFragmentExpired: 1,
-				ProcessOwnerUpdateFailures: 7, ProcessMetadataUpdateFailures: 8},
+				ProcessOwnerUpdateFailures: 7, ProcessMetadataUpdateFailures: 8,
+			},
 			Local: adapter.EBPFPathDiagnostics{
 				Enabled: true,
 				BypassRuleSet: adapter.EBPFBypassRuleSetDiagnostics{
@@ -249,7 +252,7 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 	}}
 	service := &StartedService{
 		serviceStatus: &ServiceStatus{Status: ServiceStatus_STARTED},
-		instance:      &Instance{inboundManager: manager},
+		instance:      attachInstance(service.ContextWith[adapter.InboundManager](t.Context(), manager)),
 	}
 	shallow, err := service.GetEBPFDiagnostics(context.Background(), &EBPFDiagnosticsRequest{})
 	if err != nil {
@@ -351,7 +354,7 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 func TestGetEBPFDiagnosticsReturnsSchemaVersionWithoutInbound(t *testing.T) {
 	service := &StartedService{
 		serviceStatus: &ServiceStatus{Status: ServiceStatus_STARTED},
-		instance:      &Instance{inboundManager: &testInboundManager{}},
+		instance:      attachInstance(service.ContextWith[adapter.InboundManager](t.Context(), &testInboundManager{})),
 	}
 	response, err := service.GetEBPFDiagnostics(context.Background(), &EBPFDiagnosticsRequest{Deep: true})
 	if err != nil {
@@ -368,11 +371,11 @@ func TestGetEBPFDiagnosticsReturnsSchemaVersionWithoutInbound(t *testing.T) {
 func TestGetEBPFDiagnosticsGRPCRegistrationAndAuthentication(t *testing.T) {
 	service := &StartedService{
 		serviceStatus: &ServiceStatus{Status: ServiceStatus_STARTED},
-		instance: &Instance{inboundManager: &testInboundManager{inbounds: []adapter.Inbound{
+		instance: attachInstance(service.ContextWith[adapter.InboundManager](t.Context(), &testInboundManager{inbounds: []adapter.Inbound{
 			&testEBPFInbound{tag: "ebpf-in", diagnostics: adapter.EBPFRuntimeDiagnostics{
 				Tag: "ebpf-in",
 			}},
-		}}},
+		}})),
 	}
 	server := NewServer(service, "test-secret")
 	listener := bufconn.Listen(1024 * 1024)
@@ -417,11 +420,16 @@ func TestGetEBPFDiagnosticsGRPCRegistrationAndAuthentication(t *testing.T) {
 		t.Fatalf("unexpected RPC response: %+v", response.Inbounds)
 	}
 }
+
 func TestMergeEBPFKernelRuntimeDeduplicatesSharedResources(t *testing.T) {
-	first := &EBPFKernelRuntimeDiagnostics{ObservedAt: 1, Programs: []*EBPFProgramDiagnostics{{Id: 1}},
-		MapOccupancy: &EBPFMapOccupancyDiagnostics{Status: "pass", Maps: []*EBPFMapDiagnostics{{Id: 3}}}}
-	second := &EBPFKernelRuntimeDiagnostics{ObservedAt: 2, Programs: []*EBPFProgramDiagnostics{{Id: 1}, {Id: 2}},
-		MapOccupancy: &EBPFMapOccupancyDiagnostics{Status: "warning", Maps: []*EBPFMapDiagnostics{{Id: 3}, {Id: 4}}}}
+	first := &EBPFKernelRuntimeDiagnostics{
+		ObservedAt: 1, Programs: []*EBPFProgramDiagnostics{{Id: 1}},
+		MapOccupancy: &EBPFMapOccupancyDiagnostics{Status: "pass", Maps: []*EBPFMapDiagnostics{{Id: 3}}},
+	}
+	second := &EBPFKernelRuntimeDiagnostics{
+		ObservedAt: 2, Programs: []*EBPFProgramDiagnostics{{Id: 1}, {Id: 2}},
+		MapOccupancy: &EBPFMapOccupancyDiagnostics{Status: "warning", Maps: []*EBPFMapDiagnostics{{Id: 3}, {Id: 4}}},
+	}
 	aggregate := mergeEBPFKernelRuntime(mergeEBPFKernelRuntime(nil, first), second)
 	if len(aggregate.Programs) != 2 || len(aggregate.MapOccupancy.Maps) != 2 || aggregate.MapOccupancy.Status != "warning" {
 		t.Fatalf("bad aggregate: %+v", aggregate)
