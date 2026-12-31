@@ -871,3 +871,22 @@ func TestSharedReconcileFailureCounterInDiagnostics(t *testing.T) {
 		t.Fatalf("Counters.SharedReconcileFailures = %d, want 2", got)
 	}
 }
+
+func TestCgroupReleaseLossUsesLiveSample(t *testing.T) {
+	var d EBPFDiagnostics
+	calls := 0
+	read := func() (uint64, error) { calls++; return uint64(calls - 1), nil }
+	if err := sampleCgroupReleaseLoss(&d, read); err != nil || calls != 0 || d.Recovery.CgroupRingbufDropsKnown {
+		t.Fatal("sampled inactive observer")
+	}
+	d.UDP.ReleaseObserver = true
+	for want := uint64(0); want < 2; want++ {
+		if err := sampleCgroupReleaseLoss(&d, read); err != nil || !d.Recovery.CgroupRingbufDropsKnown || d.Recovery.CgroupRingbufDrops != want {
+			t.Fatalf("expected fresh kernel count %d", want)
+		}
+	}
+	failure := errors.New("map closed")
+	if err := sampleCgroupReleaseLoss(&d, func() (uint64, error) { return 0, failure }); !errors.Is(err, failure) || d.Recovery.CgroupRingbufDropsKnown {
+		t.Fatal("failed read left loss sample available")
+	}
+}

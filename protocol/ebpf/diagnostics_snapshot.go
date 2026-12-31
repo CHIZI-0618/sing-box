@@ -332,7 +332,7 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		addUDPNATDiagnostics(&diagnostics.UDP.NAT, shared.udpNat.diagnostics())
 	}
 	if backend := runtime.cgroupBackend; backend != nil {
-		var sampleError error
+		sampleError := sampleCgroupReleaseLoss(&diagnostics, backend.UDPReleaseNotificationDrops)
 		if scheduler := i.cgroupRecovery(); scheduler != nil {
 			state := scheduler.Diagnostics()
 			diagnostics.Recovery.CgroupReclaim = &adapter.EBPFCgroupReclaimDiagnostics{
@@ -349,8 +349,6 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 				DestroyLossIncidents: state.DestroyLossIncidents, DestroyQueueOverflows: state.DestroyQueueOverflows,
 				DestroyReaderFailures: state.DestroyReaderFailures,
 			}
-			diagnostics.Recovery.CgroupRingbufDropsKnown = state.KernelEventDropsKnown
-			diagnostics.Recovery.CgroupRingbufDrops = state.KernelEventDrops
 			diagnostics.Recovery.CgroupDeadlineOverflows = state.DeadlineOverflows
 			diagnostics.Recovery.CgroupReaderFailures = state.ReaderFailures
 			diagnostics.Recovery.CgroupSweeps = state.Sweeps
@@ -649,3 +647,15 @@ func attachmentHasRole(attachments []EBPFAttachmentDiagnostics, role string) boo
 
 // WriteJSON writes d as JSON, matching the shape sing-ebpf's kernel-probe
 // report already uses for `sing-box tools ebpf status --json`.
+
+// Read at observation time. The recovery watchdog can span an entire
+// measurement window and must maintain its own baseline for scheduling.
+func sampleCgroupReleaseLoss(d *EBPFDiagnostics, read func() (uint64, error)) error {
+	if !d.UDP.ReleaseObserver {
+		return nil
+	}
+	drops, err := read()
+	d.Recovery.CgroupRingbufDropsKnown = err == nil
+	d.Recovery.CgroupRingbufDrops = drops
+	return err
+}
