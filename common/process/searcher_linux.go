@@ -118,7 +118,7 @@ func (s *linuxSearcher) FindProcessInfo(ctx context.Context, network string, sou
 			processInfo.ProcessPaths = filterProcessPaths(processPaths)
 		}
 	}
-	completeProcessInfo(processInfo, s.packageManager)
+	completePackageNames(processInfo, s.packageManager)
 	return processInfo, nil
 }
 
@@ -133,19 +133,19 @@ func filterProcessPaths(processPaths []string) []string {
 	})
 }
 
-// FindProcessInfoByPID resolves process metadata without scanning socket file
-// descriptors across procfs. The caller already established socket ownership.
-func FindProcessInfoByPID(processID uint32, userID uint32, packageManager tun.PackageManager) (*adapter.ConnectionOwner, error) {
-	processInfo := &adapter.ConnectionOwner{
-		ProcessID: processID,
-		UserId:    int32(userID),
+func completePackageNames(info *adapter.ConnectionOwner, packageManager tun.PackageManager) {
+	if packageManager == nil || info.UserId == -1 {
+		return
 	}
-	processPath, err := os.Readlink(filepath.Join(pathProc, strconv.FormatUint(uint64(processID), 10), "exe"))
-	if err == nil {
-		processInfo.ProcessPaths = filterProcessPaths([]string{strings.TrimSuffix(processPath, " (deleted)")})
+	appID := uint32(info.UserId) % 100000
+	var packageNames []string
+	if sharedPackage, loaded := packageManager.SharedPackageByID(appID); loaded {
+		packageNames = append(packageNames, sharedPackage)
 	}
-	completeProcessInfo(processInfo, packageManager)
-	return processInfo, err
+	if packages, loaded := packageManager.PackagesByID(appID); loaded {
+		packageNames = append(packageNames, packages...)
+	}
+	info.PackageNames = common.Uniq(packageNames)
 }
 
 func (s *linuxSearcher) resolveSocketByNetlink(network string, source netip.AddrPort, destination netip.AddrPort) (inode, uid uint32, err error) {
