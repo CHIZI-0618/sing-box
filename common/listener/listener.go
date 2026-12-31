@@ -52,8 +52,7 @@ type Listener struct {
 	shutdown             atomic.Bool
 	interfaceAccess      sync.Mutex
 	interfaceCallbacks   []*list.Element[control.InterfaceUpdateCallback]
-	ebpfAccess           sync.Mutex
-	ebpfCleanups         []func()
+	udpRegistrationState
 }
 
 type Options struct {
@@ -66,11 +65,13 @@ type Options struct {
 	OOBPacketHandler         adapter.OOBPacketHandler
 	ThreadUnsafePacketWriter bool
 	DisablePacketOutput      bool
-	DisableLog               bool
-	SetSystemProxy           bool
-	SystemProxySOCKS         bool
-	TProxy                   bool
-	SocketControl            control.Func
+	// Internal redirect sockets must remain visible to the eBPF data plane.
+	DisableSelfBypass bool
+	DisableLog        bool
+	SetSystemProxy    bool
+	SystemProxySOCKS  bool
+	TProxy            bool
+	SocketControl     control.Func
 	// DisableMultipathTCP forces plain TCP for internal listeners that cannot
 	// benefit from MPTCP, even when the Go runtime defaults listeners to MPTCP.
 	DisableMultipathTCP bool
@@ -79,7 +80,7 @@ type Options struct {
 func New(
 	options Options,
 ) *Listener {
-	return &Listener{
+	l := &Listener{
 		ctx:                      options.Context,
 		logger:                   options.Logger,
 		network:                  options.Network,
@@ -96,6 +97,8 @@ func New(
 		socketControl:            options.SocketControl,
 		disableMultipathTCP:      options.DisableMultipathTCP,
 	}
+	l.initUDPRegistration(options.DisableSelfBypass)
+	return l
 }
 
 func (l *Listener) Start() error {
@@ -162,25 +165,6 @@ func (l *Listener) Close() error {
 		l.tcpListener,
 		common.PtrOrNil(l.udpConn),
 	))
-}
-
-func (l *Listener) addEBPFCleanup(cleanup func()) {
-	if cleanup == nil {
-		return
-	}
-	l.ebpfAccess.Lock()
-	l.ebpfCleanups = append(l.ebpfCleanups, cleanup)
-	l.ebpfAccess.Unlock()
-}
-
-func (l *Listener) runEBPFCleanups() {
-	l.ebpfAccess.Lock()
-	cleanups := l.ebpfCleanups
-	l.ebpfCleanups = nil
-	l.ebpfAccess.Unlock()
-	for _, cleanup := range cleanups {
-		cleanup()
-	}
 }
 
 func (l *Listener) bindInterfaceFunc() control.Func {

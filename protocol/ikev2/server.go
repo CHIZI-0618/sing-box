@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
-
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -267,28 +266,17 @@ func (s *ServerEndpoint) listenUDP(scope *adapter.Scope, port uint16) (net.Packe
 	listenOptions := s.options.ListenOptions
 	listenOptions.ListenPort = port
 	udpListener := listener.New(listener.Options{
-		Context:             s.ctx,
-		Logger:              s.logger,
-		Network:             []string{N.NetworkUDP},
-		DisablePacketOutput: true, // The transport owns UDP writes and socket registration.
-		Listen:              listenOptions,
+		Context: s.ctx,
+		Logger:  s.logger,
+		Network: []string{N.NetworkUDP},
+		Listen:  listenOptions,
 	})
-	packetConn, err := udpListener.ListenUDP()
+	packetConn, err := udpListener.ListenUDPForTransport(net.ListenConfig{}, nil)
 	if err != nil {
 		return nil, err
 	}
-	cleanup, err := dialer.RegisterEBPFUDPListener(s.network, packetConn)
-	if err != nil {
-		_ = udpListener.Close()
-		return nil, err
-	}
-	scope.Add(func() error {
-		if cleanup != nil {
-			cleanup()
-		}
-		return udpListener.Close()
-	})
-	return dialer.WrapUDPPacketConnCleanup(packetConn, cleanup), nil
+	scope.Add(udpListener.Close)
+	return packetConn, nil
 }
 
 func (s *ServerEndpoint) readLoop(ctx context.Context) {

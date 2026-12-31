@@ -3,37 +3,71 @@
 package listener
 
 import (
-	"context"
 	"net"
+	"sync"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/internal/ebpfsocket"
+	"github.com/sagernet/sing/service"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
-	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing/service"
 )
 
-type ebpfSelfBypassRegistryProvider interface {
-	EBPFSelfBypassRegistry() commonEBPF.SocketRegistry
+type udpRegistrationState struct {
+	disabled       bool
+	primaryCleanup func()
+	ebpfAccess     sync.Mutex
+	ebpfCleanups   []func()
 }
 
-func registerEBPFSelfBypassUDP(ctx context.Context, conn *net.UDPConn) (func(), error) {
-	if ctx == nil || conn == nil {
+func (l *Listener) initUDPRegistration(disabled bool) {
+	l.disabled = disabled || l.listenOptions.NetNs != ""
+}
+
+func (l *Listener) registerUDP(conn net.PacketConn) (func(), error) {
+	if l.disabled || l.ctx == nil {
 		return nil, nil
 	}
-	networkManager := service.FromContext[adapter.NetworkManager](ctx)
-	provider, ok := networkManager.(ebpfSelfBypassRegistryProvider)
-	if !ok {
-		return nil, nil
+	manager := service.FromContext[adapter.NetworkManager](l.ctx)
+	return commonEBPF.RegisterPacketConnCleanup(ebpfsocket.RegistryFrom(manager), conn)
+}
+
+func (l *Listener) registerPrimaryUDP(conn *net.UDPConn) error {
+	cleanup, err := l.registerUDP(conn)
+	l.primaryCleanup = cleanup
+	return err
+}
+
+func (l *Listener) bindUDPTransport(conn net.PacketConn) net.PacketConn {
+	return commonEBPF.WrapPacketConnCleanup(conn, l.primaryCleanup)
+}
+
+func (l *Listener) releaseUDP() {
+	if l.primaryCleanup != nil {
+		l.primaryCleanup()
 	}
-	registry := provider.EBPFSelfBypassRegistry()
-	if registry == nil {
-		return nil, nil
+}
+
+func (l *Listener) addEBPFCleanup(cleanup func()) {
+	if cleanup == nil {
+		return
 	}
-	if _, err := commonEBPF.RegisterListener(registry, conn); err != nil {
-		return nil, err
+	l.ebpfAccess.Lock()
+	defer l.ebpfAccess.Unlock()
+	if l.shutdown.Load() {
+		cleanup()
+		return
 	}
-	rawConn, err := conn.SyscallConn()
-	if err != nil {
-		return nil, nil
+	l.ebpfCleanups = append(l.ebpfCleanups, cleanup)
+}
+
+func (l *Listener) runEBPFCleanups() {
+	l.releaseUDP()
+	l.ebpfAccess.Lock()
+	cleanups := l.ebpfCleanups
+	l.ebpfCleanups = nil
+	l.ebpfAccess.Unlock()
+	for _, cleanup := range cleanups {
+		cleanup()
 	}
-	return commonEBPF.SocketCleanup(registry, rawConn), nil
 }

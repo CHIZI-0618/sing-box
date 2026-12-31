@@ -25,6 +25,7 @@ on:
       - 'go.sum'
       - 'include/ebpf*.go'
       - 'internal/ebpfcleanup/**'
+      - 'internal/ebpfsocket/**'
       - 'protocol/dns/handle.go'
       - 'protocol/ebpf/**'
       - 'protocol/ikev2/server*.go'
@@ -124,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -c -race -tags with_ebpf -o "$RUNNER_TEMP/dialer.test" ./common/dialer
-          sudo "$RUNNER_TEMP/dialer.test" -test.v -test.run '^Test(ListenUDPRegistersOnlyBoundSocket|OpenUDPRollsBackFailedBind)$' \
+          sudo "$RUNNER_TEMP/dialer.test" -test.v -test.run '^Test(TrackPacketConnRegistersOnlyBoundSocket|OpenUDPRollsBackFailedBind)$' \
             2>&1 | tee -a verifier.log
           go test -c -race -tags with_ebpf,ebpf_integration -o "$RUNNER_TEMP/ebpf.test" ./protocol/ebpf
           sudo env SING_EBPF_INTEGRATION=1 unshare -n "$RUNNER_TEMP/ebpf.test" \

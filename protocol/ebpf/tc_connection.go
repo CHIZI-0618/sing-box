@@ -10,12 +10,11 @@ import (
 	"os"
 	"syscall"
 
-	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/common/process"
 	"github.com/sagernet/sing-box/common/udpio"
+	"github.com/sagernet/sing-box/internal/ebpfsocket"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/control"
@@ -23,6 +22,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
+	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"golang.org/x/sys/unix"
 )
 
@@ -392,7 +392,7 @@ func (i *Inbound) newTCUDPReplySocket(source netip.AddrPort) (*net.UDPConn, func
 		// must mirror ebpf.udp_fragment explicitly.
 		fragmentControl,
 	)}
-	selfBypass := dialer.EBPFSelfBypassRegistryFrom(i.networkManager)
+	selfBypass := ebpfsocket.RegistryFrom(i.networkManager)
 	listenConfig.Control = control.Append(listenConfig.Control, func(_ string, _ string, rawConn syscall.RawConn) error {
 		err := control.Raw(rawConn, func(fd uintptr) error {
 			if err := unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1); err != nil {
@@ -427,21 +427,10 @@ func (i *Inbound) newTCUDPReplySocket(source netip.AddrPort) (*net.UDPConn, func
 		_ = packetConnection.Close()
 		return nil, nil, E.New("TC eBPF UDP reply socket has unexpected type")
 	}
-	var cleanup func()
-	if selfBypass != nil {
-		rawConn, rawErr := udpConnection.SyscallConn()
-		if rawErr != nil {
-			_ = packetConnection.Close()
-			return nil, nil, rawErr
-		}
-		registration, registerErr := selfBypass.RegisterSocket(rawConn)
-		if registerErr != nil {
-			_ = packetConnection.Close()
-			return nil, nil, E.Cause(registerErr, "register TC eBPF UDP reply socket")
-		}
-		if registration.Active() {
-			cleanup = func() { _ = selfBypass.UnregisterCookie(registration.Cookie) }
-		}
+	cleanup, err := commonEBPF.RegisterPacketConnCleanup(selfBypass, udpConnection)
+	if err != nil {
+		_ = udpConnection.Close()
+		return nil, nil, E.Cause(err, "register TC eBPF UDP reply socket")
 	}
 	return udpConnection, cleanup, nil
 }

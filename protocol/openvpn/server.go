@@ -164,11 +164,10 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 	}
 	protocol := s.serverOptions.Transport.Protocol
 	s.listener = listener.New(listener.Options{
-		Context:             s.ctx,
-		Logger:              s.logger,
-		Network:             []string{protocol},
-		DisablePacketOutput: true, // The transport owns UDP writes and socket registration.
-		Listen:              s.options.ListenOptions,
+		Context: s.ctx,
+		Logger:  s.logger,
+		Network: []string{protocol},
+		Listen:  s.options.ListenOptions,
 	})
 	var (
 		streamListener net.Listener
@@ -197,22 +196,13 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			}
 			listenConfig.Control = udpDialer.UDPListenerBaseControl()
 		}
-		packetConn, err = s.listener.ListenUDPWithConfig(listenConfig)
-		if err == nil {
-			tuneOpenVPNUDPSocket(packetConn)
-			var selfBypassCleanup func()
-			if s.options.NetNs == "" {
-				selfBypassCleanup, err = dialer.RegisterEBPFUDPListener(service.FromContext[adapter.NetworkManager](s.ctx), packetConn)
-				if err != nil {
-					_ = s.listener.Close()
-					return err
-				}
-			}
+		packetConn, err = s.listener.ListenUDPForTransport(listenConfig, func(raw *net.UDPConn) net.PacketConn {
+			tuneOpenVPNUDPSocket(raw)
 			if udpDialer != nil {
-				packetConn = udpDialer.NewUDPListenerConn(s.logger, M.NetworkFromNetAddr(N.NetworkUDP, listenAddress), packetConn.(*net.UDPConn))
+				return udpDialer.NewUDPListenerConn(s.logger, M.NetworkFromNetAddr(N.NetworkUDP, listenAddress), raw)
 			}
-			packetConn = dialer.WrapUDPPacketConnCleanup(packetConn, selfBypassCleanup)
-		}
+			return raw
+		})
 	}
 	if err != nil {
 		return err

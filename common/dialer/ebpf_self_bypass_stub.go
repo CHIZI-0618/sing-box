@@ -37,16 +37,8 @@ func bindEBPFSelfBypassConnLifecycle(_ adapter.NetworkManager, conn net.Conn) ne
 	return conn
 }
 
-func bindEBPFSelfBypassPacketConnLifecycle(_ adapter.NetworkManager, conn net.PacketConn) net.PacketConn {
-	return conn
-}
-
-func RegisterEBPFSelfBypassPacketConn(_ adapter.NetworkManager, _ net.PacketConn) error {
-	return nil
-}
-
-func RegisterEBPFUDPListener(adapter.NetworkManager, net.PacketConn) (func(), error) {
-	return nil, nil
+func bindEBPFSelfBypassPacketConnLifecycle(_ adapter.NetworkManager, conn net.PacketConn) (net.PacketConn, error) {
+	return conn, nil
 }
 
 func PrepareEBPFSelfBypass(adapter.NetworkManager, []option.Inbound) error {

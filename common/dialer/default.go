@@ -7,7 +7,6 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -553,20 +552,6 @@ func (d *DefaultDialer) OpenUDP(ctx context.Context, network string, open func(b
 	})
 }
 
-func (d *DefaultDialer) ListenUDP(ctx context.Context, logger logger.Logger, network string, address netip.AddrPort) (net.PacketConn, error) {
-	listenConfig := net.ListenConfig{Control: d.UDPListenerBaseControl()}
-	packetConn, err := listenConfig.ListenPacket(ctx, network, address.String())
-	if err != nil {
-		return nil, err
-	}
-	cleanup, err := RegisterEBPFUDPListener(d.networkManager, packetConn)
-	if err != nil {
-		_ = packetConn.Close()
-		return nil, err
-	}
-	return WrapUDPPacketConnCleanup(d.NewUDPListenerConn(logger, network, packetConn.(*net.UDPConn)), cleanup), nil
-}
-
 func (d *DefaultDialer) NewUDPListenerConn(logger logger.Logger, network string, conn *net.UDPConn) net.PacketConn {
 	if d.autoDetectBindFunc == nil || d.networkManager.InterfaceMonitor() == nil || d.netns != "" {
 		return conn
@@ -595,54 +580,6 @@ func (d *DefaultDialer) udpEgressOptions(network string, logger logger.Logger) t
 			return d.networkManager.AutoRedirectOutputMark() != 0
 		},
 	}
-}
-
-// WrapUDPPacketConnCleanup runs cleanup once before closing conn while
-// preserving sing's NetPacketConn and syscall.Conn batching capabilities.
-func WrapUDPPacketConnCleanup(conn net.PacketConn, cleanup func()) net.PacketConn {
-	if conn == nil || cleanup == nil {
-		return conn
-	}
-	return &udpCleanupPacketConn{
-		NetPacketConn: bufio.NewPacketConn(conn),
-		cleanup:       cleanup,
-	}
-}
-
-type udpCleanupPacketConn struct {
-	N.NetPacketConn
-	cleanup func()
-	once    sync.Once
-	err     error
-}
-
-func (c *udpCleanupPacketConn) Close() error {
-	c.once.Do(func() {
-		if c.cleanup != nil {
-			c.cleanup()
-		}
-		c.err = c.NetPacketConn.Close()
-	})
-	return c.err
-}
-
-func (c *udpCleanupPacketConn) SyscallConn() (syscall.RawConn, error) {
-	if syscallConn, ok := common.Cast[syscall.Conn](c.NetPacketConn); ok {
-		return syscallConn.SyscallConn()
-	}
-	return nil, E.New("underlying packet connection does not implement syscall.Conn")
-}
-
-func (c *udpCleanupPacketConn) Upstream() any {
-	return c.NetPacketConn
-}
-
-func (c *udpCleanupPacketConn) ReaderReplaceable() bool {
-	return true
-}
-
-func (c *udpCleanupPacketConn) WriterReplaceable() bool {
-	return true
 }
 
 func (d *DefaultDialer) trackConn(ctx context.Context, destination M.Socksaddr, conn net.Conn, err error) (net.Conn, error) {
@@ -689,11 +626,12 @@ func (d *DefaultDialer) trackPacketConn(ctx context.Context, destination M.Socks
 	if err != nil {
 		return conn, err
 	}
-	if err = RegisterEBPFSelfBypassPacketConn(d.networkManager, conn); err != nil {
+	bound, err := bindEBPFSelfBypassPacketConnLifecycle(d.networkManager, conn)
+	if err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
-	conn = bindEBPFSelfBypassPacketConnLifecycle(d.networkManager, conn)
+	conn = bound
 	if d.connectionManager != nil {
 		conn = d.connectionManager.TrackPacketConn(conn)
 	}

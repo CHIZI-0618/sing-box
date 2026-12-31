@@ -60,6 +60,7 @@ func (l *Listener) loopUDPInOOBBatch(handler oobPacketBatchHandler, reader udpio
 			if l.shutdown.Load() && E.IsClosed(err) {
 				return
 			}
+			l.releaseUDP()
 			l.udpConn.Close()
 			l.logger.Error("UDP listener closed: ", err)
 			return

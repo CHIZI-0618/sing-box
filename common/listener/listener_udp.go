@@ -66,13 +66,9 @@ func (l *Listener) ListenUDPWithConfig(listenConfig net.ListenConfig) (net.Packe
 		return nil, err
 	}
 	rawUDPConn := udpConn.(*net.UDPConn)
-	if !l.disablePacketOutput && l.listenOptions.NetNs == "" {
-		cleanup, registerErr := registerEBPFSelfBypassUDP(l.ctx, rawUDPConn)
-		if registerErr != nil {
-			_ = rawUDPConn.Close()
-			return nil, registerErr
-		}
-		l.addEBPFCleanup(cleanup)
+	if err = l.registerPrimaryUDP(rawUDPConn); err != nil {
+		_ = rawUDPConn.Close()
+		return nil, err
 	}
 	l.udpConn = rawUDPConn
 	l.udpAddr = bindAddr
@@ -82,7 +78,20 @@ func (l *Listener) ListenUDPWithConfig(listenConfig net.ListenConfig) (net.Packe
 	if !l.disableLog {
 		l.logger.Info("udp server started at ", udpConn.LocalAddr())
 	}
-	return udpConn, err
+	return udpConn, nil
+}
+
+// ListenUDPForTransport lets the transport close its wrapper before the
+// listener shuts down. Both owners share the bound socket's registration.
+func (l *Listener) ListenUDPForTransport(config net.ListenConfig, wrap func(*net.UDPConn) net.PacketConn) (net.PacketConn, error) {
+	conn, err := l.ListenUDPWithConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	if wrap != nil {
+		conn = wrap(l.udpConn)
+	}
+	return l.bindUDPTransport(conn), nil
 }
 
 func (l *Listener) ListenPacket(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, error) {
@@ -116,16 +125,10 @@ func (l *Listener) ListenPacketWithCleanup(listenConfig net.ListenConfig, ctx co
 	if err != nil {
 		return nil, nil, err
 	}
-	var cleanup func()
-	if !l.disablePacketOutput && l.listenOptions.NetNs == "" {
-		if rawUDPConn, ok := packetConn.(*net.UDPConn); ok {
-			var registerErr error
-			cleanup, registerErr = registerEBPFSelfBypassUDP(l.ctx, rawUDPConn)
-			if registerErr != nil {
-				_ = packetConn.Close()
-				return nil, nil, registerErr
-			}
-		}
+	cleanup, err := l.registerUDP(packetConn)
+	if err != nil {
+		_ = packetConn.Close()
+		return nil, nil, err
 	}
 	return packetConn, cleanup, nil
 }
@@ -179,6 +182,7 @@ func (l *Listener) loopUDPIn() {
 				if l.shutdown.Load() && E.IsClosed(err) {
 					return
 				}
+				l.releaseUDP()
 				l.udpConn.Close()
 				l.logger.Error("udp listener closed: ", err)
 				return
@@ -206,6 +210,7 @@ func (l *Listener) loopUDPIn() {
 				if l.shutdown.Load() && E.IsClosed(err) {
 					return
 				}
+				l.releaseUDP()
 				l.udpConn.Close()
 				l.logger.Error("udp listener closed: ", err)
 				return
@@ -233,6 +238,7 @@ func (l *Listener) loopUDPInBatch(handler adapter.PacketBatchHandler, readWaiter
 			if l.shutdown.Load() && E.IsClosed(err) {
 				return
 			}
+			l.releaseUDP()
 			l.udpConn.Close()
 			l.logger.Error("udp listener closed: ", err)
 			return

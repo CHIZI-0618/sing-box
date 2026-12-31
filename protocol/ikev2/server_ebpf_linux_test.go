@@ -10,7 +10,6 @@ import (
 	"syscall"
 	"testing"
 
-	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/log"
@@ -19,7 +18,9 @@ import (
 	"github.com/sagernet/sing/common/bufio"
 	"github.com/sagernet/sing/common/json/badoption"
 	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/service"
 
+	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/stretchr/testify/require"
 )
 
@@ -114,12 +115,13 @@ func TestIKEv2ServerListenUDPEBPFSelfBypassLifecycle(t *testing.T) {
 		registry := newTestEBPFSelfBypassRegistry(true)
 		logger := log.NewNOPFactory().Logger()
 		scope := adapter.NewScope(t.Context(), logger)
+		manager := &testEBPFSelfBypassNetworkManager{registry: registry}
 		server := &ServerEndpoint{
 			endpointBase: endpointBase{
 				logger:  logger,
-				network: &testEBPFSelfBypassNetworkManager{registry: registry},
+				network: manager,
 			},
-			ctx: t.Context(),
+			ctx: service.ContextWith[adapter.NetworkManager](t.Context(), manager),
 			options: option.IKEv2ServerEndpointOptions{
 				ListenOptions: option.ListenOptions{
 					Listen: new(badoption.Addr(netip.MustParseAddr("127.0.0.1"))),
@@ -168,12 +170,13 @@ func TestIKEv2ServerListenUDPEBPFSelfBypassLifecycle(t *testing.T) {
 		registry := newTestEBPFSelfBypassRegistry(true)
 		logger := log.NewNOPFactory().Logger()
 		scope := adapter.NewScope(t.Context(), logger)
+		manager := &testEBPFSelfBypassNetworkManager{registry: registry}
 		server := &ServerEndpoint{
 			endpointBase: endpointBase{
 				logger:  logger,
-				network: &testEBPFSelfBypassNetworkManager{registry: registry},
+				network: manager,
 			},
-			ctx: t.Context(),
+			ctx: service.ContextWith[adapter.NetworkManager](t.Context(), manager),
 			options: option.IKEv2ServerEndpointOptions{
 				ListenOptions: option.ListenOptions{
 					Listen: new(badoption.Addr(netip.MustParseAddr("127.0.0.1"))),
@@ -194,12 +197,13 @@ func TestIKEv2ServerListenUDPEBPFSelfBypassLifecycle(t *testing.T) {
 		registry := newTestEBPFSelfBypassRegistry(false)
 		logger := log.NewNOPFactory().Logger()
 		scope := adapter.NewScope(t.Context(), logger)
+		manager := &testEBPFSelfBypassNetworkManager{registry: registry}
 		server := &ServerEndpoint{
 			endpointBase: endpointBase{
 				logger:  logger,
-				network: &testEBPFSelfBypassNetworkManager{registry: registry},
+				network: manager,
 			},
-			ctx: t.Context(),
+			ctx: service.ContextWith[adapter.NetworkManager](t.Context(), manager),
 			options: option.IKEv2ServerEndpointOptions{
 				ListenOptions: option.ListenOptions{
 					Listen: new(badoption.Addr(netip.MustParseAddr("127.0.0.1"))),
@@ -220,12 +224,13 @@ func TestIKEv2ServerListenUDPEBPFSelfBypassLifecycle(t *testing.T) {
 		registry.registerErr = registerErr
 		logger := log.NewNOPFactory().Logger()
 		scope := adapter.NewScope(t.Context(), logger)
+		manager := &testEBPFSelfBypassNetworkManager{registry: registry}
 		server := &ServerEndpoint{
 			endpointBase: endpointBase{
 				logger:  logger,
-				network: &testEBPFSelfBypassNetworkManager{registry: registry},
+				network: manager,
 			},
-			ctx: t.Context(),
+			ctx: service.ContextWith[adapter.NetworkManager](t.Context(), manager),
 			options: option.IKEv2ServerEndpointOptions{
 				ListenOptions: option.ListenOptions{
 					Listen: new(badoption.Addr(netip.MustParseAddr("127.0.0.1"))),

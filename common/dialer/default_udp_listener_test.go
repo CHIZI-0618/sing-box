@@ -1,3 +1,5 @@
+//go:build with_ebpf && (linux || android)
+
 package dialer
 
 import (
@@ -8,6 +10,7 @@ import (
 
 	"github.com/sagernet/sing/common/bufio"
 
+	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,7 +51,7 @@ func TestWrapUDPPacketConnCleanupPreservesUDPBatchIO(t *testing.T) {
 
 		var cleanupCalls atomic.Int32
 		var fdAliveAtCleanup atomic.Bool
-		wrapped := WrapUDPPacketConnCleanup(udpConn, func() {
+		wrapped := commonEBPF.WrapPacketConnCleanup(udpConn, func() {
 			cleanupCalls.Add(1)
 			rawConn, rawErr := udpConn.SyscallConn()
 			if rawErr == nil {
@@ -92,7 +95,7 @@ func TestWrapUDPPacketConnCleanupPreservesUDPBatchIO(t *testing.T) {
 			PacketConn: base,
 			closeOrder: &order,
 		}
-		wrapped := WrapUDPPacketConnCleanup(custom, func() {
+		wrapped := commonEBPF.WrapPacketConnCleanup(custom, func() {
 			order = append(order, "cleanup")
 		})
 

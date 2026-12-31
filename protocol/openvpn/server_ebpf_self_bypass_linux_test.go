@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"testing"
 
-	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/log"
@@ -31,6 +30,8 @@ import (
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/common/x/list"
 	"github.com/sagernet/sing/service"
+
+	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 )
 
 type recordingSelfBypassRecord struct {
@@ -402,7 +403,7 @@ func TestServerEndpointPrimaryListenerUnregistersBeforeClose(t *testing.T) {
 			}
 
 			if !tc.wantStartErr && tc.listenAddr == netip.MustParseAddr("127.0.0.1") {
-				wrapped := dialer.WrapUDPPacketConnCleanup(ep.listener.UDPConn(), func() {})
+				wrapped := commonEBPF.WrapPacketConnCleanup(ep.listener.UDPConn(), func() {})
 				packetConn := bufio.NewPacketConn(wrapped)
 				if _, ok := bufio.CreatePacketBatchReadWaiter(packetConn); !ok {
 					t.Fatal("expected wrapped OpenVPN UDP listener to preserve Linux batch read waiter")

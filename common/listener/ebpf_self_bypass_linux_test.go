@@ -10,13 +10,13 @@ import (
 	"syscall"
 	"testing"
 
-	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/json/badoption"
 	"github.com/sagernet/sing/service"
 
+	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/stretchr/testify/require"
 )
 
@@ -176,7 +176,7 @@ func TestListenerUDPEBPFSelfBypassLifecycle(t *testing.T) {
 		require.Equal(t, 1, registry.unregisterCalls)
 	})
 
-	t.Run("disable_packet_output_skips_internal_ebpf_redirect_listeners", func(t *testing.T) {
+	t.Run("internal_ebpf_redirect_listeners_skip_registration", func(t *testing.T) {
 		registry := newTestListenerSelfBypassRegistry(true)
 		ctx := service.ContextWith[adapter.NetworkManager](t.Context(), &testListenerSelfBypassNetworkManager{registry: registry})
 		instance := New(Options{
@@ -184,6 +184,7 @@ func TestListenerUDPEBPFSelfBypassLifecycle(t *testing.T) {
 			Logger:              log.NewNOPFactory().Logger(),
 			Network:             []string{"udp"},
 			DisablePacketOutput: true,
+			DisableSelfBypass:   true,
 			DisableLog:          true,
 			Listen: option.ListenOptions{
 				Listen: new(badoption.Addr(netip.MustParseAddr("127.0.0.1"))),
@@ -194,6 +195,21 @@ func TestListenerUDPEBPFSelfBypassLifecycle(t *testing.T) {
 		require.Equal(t, 0, registry.registerCalls)
 		require.NoError(t, instance.Close())
 		require.Equal(t, 0, registry.unregisterCalls)
+	})
+
+	t.Run("output_and_namespace_are_independent", func(t *testing.T) {
+		registry := newTestListenerSelfBypassRegistry(true)
+		ctx := service.ContextWith[adapter.NetworkManager](t.Context(), &testListenerSelfBypassNetworkManager{registry: registry})
+		instance := New(Options{Context: ctx, DisableLog: true, DisablePacketOutput: true})
+		conn, err := instance.ListenUDP()
+		require.NoError(t, err)
+		other := New(Options{Context: ctx, Listen: option.ListenOptions{NetNs: "other"}})
+		cleanup, err := other.registerUDP(conn)
+		require.NoError(t, err)
+		require.Nil(t, cleanup)
+		require.Equal(t, 1, registry.registerCalls)
+		require.NoError(t, instance.Close())
+		require.Equal(t, []bool{true}, registry.unregisterFDAlive)
 	})
 
 	t.Run("register_error_closes_bound_udp_socket", func(t *testing.T) {

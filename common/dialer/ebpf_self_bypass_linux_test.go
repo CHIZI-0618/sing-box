@@ -14,13 +14,14 @@ import (
 	"testing"
 	"time"
 
-	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/control"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/service"
+
+	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 )
 
 type noSelfBypassNetworkManager struct{ adapter.NetworkManager }
@@ -157,7 +158,7 @@ func TestOpenUDPRollsBackFailedBind(t *testing.T) {
 	assertTrackerCapacitySlot(t, tracker, true)
 }
 
-func TestListenUDPRegistersOnlyBoundSocket(t *testing.T) {
+func TestTrackPacketConnRegistersOnlyBoundSocket(t *testing.T) {
 	tracker, err := commonEBPF.NewSelfBypassWithCapacity(1)
 	if err != nil {
 		t.Fatal(err)
@@ -171,14 +172,18 @@ func TestListenUDPRegistersOnlyBoundSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer busy.Close()
-	if conn, err := d.ListenUDP(t.Context(), nil, "udp4", busy.LocalAddr().(*net.UDPAddr).AddrPort()); !errors.Is(err, syscall.EADDRINUSE) {
+	listen := func(address string) (net.PacketConn, error) {
+		conn, err := net.ListenPacket("udp4", address)
+		return d.trackPacketConn(t.Context(), M.Socksaddr{}, conn, err)
+	}
+	if conn, err := listen(busy.LocalAddr().String()); !errors.Is(err, syscall.EADDRINUSE) {
 		if conn != nil {
 			_ = conn.Close()
 		}
 		t.Fatalf("expected bind failure, got %v", err)
 	}
 	assertTrackerCapacitySlot(t, tracker, true)
-	conn, err := d.ListenUDP(t.Context(), nil, "udp4", addr)
+	conn, err := listen(addr.String())
 	if err != nil {
 		t.Fatal(err)
 	}
