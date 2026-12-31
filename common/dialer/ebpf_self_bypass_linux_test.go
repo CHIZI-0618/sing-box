@@ -21,8 +21,6 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/service"
-
-	"github.com/database64128/tfo-go/v2"
 )
 
 type noSelfBypassNetworkManager struct{ adapter.NetworkManager }
@@ -466,7 +464,7 @@ func TestSlowOpenConnCloseDuringDialUnregistersOnce(t *testing.T) {
 		destination: M.SocksaddrFromNet(ln.Addr()),
 		create:      make(chan struct{}),
 		done:        make(chan struct{}),
-		dialFunc: func(_ context.Context, _ *tfo.Dialer, network string, address string, payload []byte) (net.Conn, error) {
+		dialFunc: func(_ context.Context, network string, address string, payload []byte) (net.Conn, error) {
 			c, dialErr := net.Dial(network, address)
 			if dialErr != nil {
 				return nil, dialErr
@@ -594,7 +592,7 @@ func TestSlowOpenConnWriteToOnCloseReturnsClosed(t *testing.T) {
 		network: N.NetworkTCP,
 		create:  make(chan struct{}),
 		done:    make(chan struct{}),
-		dialFunc: func(ctx context.Context, _ *tfo.Dialer, _ string, _ string, _ []byte) (net.Conn, error) {
+		dialFunc: func(ctx context.Context, _ string, _ string, _ []byte) (net.Conn, error) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},
@@ -643,14 +641,15 @@ func TestSlowOpenConnWriteToOnCloseReturnsClosed(t *testing.T) {
 		t.Fatal("timed out waiting for Write to exit after Close")
 	}
 
-	// Pure Close-before-Write WriteTo must return os.ErrClosed deterministically.
+	// Tracked Close-before-Write must return os.ErrClosed deterministically.
 	dialCtx2, cancel2 := context.WithCancel(context.Background())
 	conn2 := &slowOpenConn{
-		ctx:     dialCtx2,
-		cancel:  cancel2,
-		network: N.NetworkTCP,
-		create:  make(chan struct{}),
-		done:    make(chan struct{}),
+		dialFunc: conn.dialFunc,
+		ctx:      dialCtx2,
+		cancel:   cancel2,
+		network:  N.NetworkTCP,
+		create:   make(chan struct{}),
+		done:     make(chan struct{}),
 	}
 	if err := conn2.Close(); err != nil {
 		t.Fatal(err)

@@ -25,8 +25,6 @@ func (d *DefaultDialer) openUDPWithSelfBypass(addr netip.Addr, base control.Func
 	return open(addr, base)
 }
 
-func (d *DefaultDialer) selfBypassTracker() any { return nil }
-
 func (d *DefaultDialer) dialWithSelfBypass(ctx context.Context, dialer net.Dialer, network, address string) (net.Conn, error) {
 	return dialer.DialContext(ctx, network, address)
 }
