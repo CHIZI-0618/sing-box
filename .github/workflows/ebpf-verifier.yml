@@ -64,6 +64,7 @@ jobs:
         run: |
           go test -tags with_ebpf \
             ./adapter ./common/dialer ./common/listener ./common/udpio ./internal/ebpfcleanup ./protocol/ebpf ./protocol/ikev2 ./protocol/openvpn ./protocol/redirect ./route ./daemon ./cmd/sing-box .
+          go test -count=1 -race -tags with_ebpf,with_tailscale ./service/derp
           go test -run '^$' -tags with_ebpf,with_tailscale,with_wireguard ./protocol/tailscale ./protocol/wireguard
 
       # sing-ebpf carries the generated objects, verifier checks, map layout
