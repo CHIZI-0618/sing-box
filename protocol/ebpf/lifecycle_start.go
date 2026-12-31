@@ -12,6 +12,7 @@ import (
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/service/oomkiller"
 	E "github.com/sagernet/sing/common/exceptions"
 
 	"golang.org/x/sys/unix"
@@ -44,7 +45,8 @@ func (i *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			}
 		}
 		if i.udpNat != nil {
-			i.udpNat.start()
+			// Services are registered after inbound construction.
+			i.udpNat.start(oomkiller.MemoryPressure(i.ctx))
 		}
 		if i.localCgroupEnabled() || i.sharedRewriteEnabled() {
 			if err := i.selectRedirectPrefixes(); err != nil {
@@ -374,6 +376,9 @@ func (i *Inbound) startTCDataPlane(
 
 func (i *Inbound) startSharedRewriteDataPlane(sharedInterfaces []string, hostAddresses []netip.Addr) error {
 	shared := newSharedRewrite(i, i.sharedOptions)
+	if shared.udpNat != nil {
+		shared.udpNat.start(oomkiller.MemoryPressure(i.ctx))
+	}
 	i.setSharedRewrite(shared)
 	return shared.Start(sharedInterfaces, hostAddresses)
 }

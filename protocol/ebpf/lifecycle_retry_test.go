@@ -133,8 +133,8 @@ func TestIdleUDPNATServiceStartsOnce(t *testing.T) {
 	if service.started {
 		t.Fatal("idle service started its cleanup goroutine")
 	}
-	service.start()
-	service.start()
+	service.start(nil)
+	service.start(nil)
 	if !service.started {
 		t.Fatal("service did not start")
 	}
@@ -145,7 +145,7 @@ func TestIdleUDPNATServiceStartsOnce(t *testing.T) {
 	if err := closed.Close(); err != nil {
 		t.Fatal(err)
 	}
-	closed.start()
+	closed.start(nil)
 	if closed.started {
 		t.Fatal("closed service started its cleanup goroutine")
 	}

@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/sagernet/sing-box/common/udpio"
+	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
@@ -37,6 +38,7 @@ type udpNATPrepareFunc func(
 // kernel-flow-specific. A source address alone is ambiguous across socket
 // cookies, ingress interfaces, and local/shared data planes.
 type udpNATService struct {
+	memoryPressure                 func() tun.MemoryPressure
 	cache                          *freelru.Cache[udpSessionKey, *udpNATConn]
 	cacheAccess                    sync.Mutex
 	handler                        N.UDPConnectionHandlerEx
@@ -74,16 +76,6 @@ const (
 	udpNATSessionQueueLimit = 212992
 	udpNATServiceQueueLimit = 32 << 20
 )
-
-func newUDPNATService(
-	handler N.UDPConnectionHandlerEx,
-	prepare udpNATPrepareFunc,
-	timeout time.Duration,
-) *udpNATService {
-	service := newIdleUDPNATService(handler, prepare, timeout)
-	service.start()
-	return service
-}
 
 // newIdleUDPNATService builds the service without its cleanup goroutine, so an
 // inbound can be constructed and closed, as for a configuration check, without
@@ -127,12 +119,13 @@ func newIdleUDPNATService(
 	return service
 }
 
-func (s *udpNATService) start() {
+func (s *udpNATService) start(pressure func() tun.MemoryPressure) {
 	s.startAccess.Lock()
 	defer s.startAccess.Unlock()
 	if s.started || s.closed.Load() {
 		return
 	}
+	s.memoryPressure = pressure
 	s.started = true
 	s.cleanupWait.Add(1)
 	go s.cleanupLoop()
@@ -361,7 +354,7 @@ func (c *udpNATConn) newPacketBufferBatch(buffers []*buf.Buffer, destinations []
 func (c *udpNATConn) enqueuePacketLocked(buffer *buf.Buffer, destination M.Socksaddr) {
 	packet := udpNATPacket{buffer: buffer, destination: destination}
 	cost := packet.memoryCost()
-	if c.queuedBytes+cost > udpNATSessionQueueLimit || !c.service.reserveQueueBytes(cost) {
+	if c.queuedBytes+cost > udpNATSessionQueueLimit || !c.service.reserveQueueBytes(cost, c.queuedBytes == 0) {
 		c.service.queueDrops.Add(1)
 		buffer.Release()
 		return
@@ -483,10 +476,28 @@ func (c *udpNATConn) waitPacket(ctx context.Context, deadline time.Time) (udpNAT
 	}
 }
 
-func (s *udpNATService) reserveQueueBytes(cost int64) bool {
+// Match sing-tun pressure levels for backlog admission. An empty session
+// can still make progress under pressure, subject to both hard byte limits.
+func (s *udpNATService) backlogLimit() int64 {
+	if s.memoryPressure != nil {
+		switch s.memoryPressure() {
+		case tun.MemoryPressureWarning:
+			return udpNATServiceQueueLimit / 2
+		case tun.MemoryPressureCritical:
+			return 0
+		}
+	}
+	return udpNATServiceQueueLimit
+}
+
+func (s *udpNATService) reserveQueueBytes(cost int64, empty bool) bool {
+	limit := int64(udpNATServiceQueueLimit)
+	if !empty {
+		limit = s.backlogLimit()
+	}
 	for {
 		current := s.queuedBytes.Load()
-		if cost < 0 || current > udpNATServiceQueueLimit-cost {
+		if cost < 0 || current > limit-cost {
 			return false
 		}
 		if s.queuedBytes.CompareAndSwap(current, current+cost) {
@@ -547,6 +558,10 @@ func (s *udpNATService) diagnostics() UDPNATDiagnostics {
 		return UDPNATDiagnostics{}
 	}
 	metrics := s.cache.Metrics()
+	// Diagnostics may also run before service startup.
+	s.startAccess.Lock()
+	limit := s.backlogLimit()
+	s.startAccess.Unlock()
 	return UDPNATDiagnostics{
 		ActiveSessions:    s.cache.Len(),
 		CreatedSessions:   s.createdSessions.Load(),
@@ -557,7 +572,7 @@ func (s *udpNATService) diagnostics() UDPNATDiagnostics {
 		// byte-based now, so it has no packet-count limit.
 		QueueCapacity:                  0,
 		QueueBytes:                     max(s.queuedBytes.Load(), 0),
-		QueueByteCapacity:              udpNATServiceQueueLimit,
+		QueueByteCapacity:              limit,
 		WriteCalls:                     s.writeCalls.Load(),
 		WriteBatches:                   s.writeBatches.Load(),
 		WritePackets:                   s.writePackets.Load(),

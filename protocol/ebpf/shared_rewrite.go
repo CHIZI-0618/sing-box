@@ -60,7 +60,7 @@ func newSharedRewrite(inbound *Inbound, options option.EBPFSharedOptions) *share
 		tcPriority:  inbound.tcPriority,
 	}
 	if inbound.enableUDP {
-		shared.udpNat = newUDPNATService(shared, shared.preparePacketConnection, inbound.udpTimeout)
+		shared.udpNat = newIdleUDPNATService(shared, shared.preparePacketConnection, inbound.udpTimeout)
 	}
 	return shared
 }

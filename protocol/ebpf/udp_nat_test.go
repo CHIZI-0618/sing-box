@@ -11,11 +11,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/canceler"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
+
+func newUDPNATService(
+	handler N.UDPConnectionHandlerEx,
+	prepare udpNATPrepareFunc,
+	timeout time.Duration,
+) *udpNATService {
+	service := newIdleUDPNATService(handler, prepare, timeout)
+	service.start(nil)
+	return service
+}
 
 func TestUDPNATEvictionOwnsCleanupCallback(t *testing.T) {
 	connections := make(chan udpNATTestConnection, 1)
@@ -766,5 +777,57 @@ func receiveUDPNATTestConnection(t *testing.T, connections <-chan udpNATTestConn
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for UDP NAT connection")
 		return udpNATTestConnection{}
+	}
+}
+
+func TestUDPNATMemoryPressure(t *testing.T) {
+	pressure := tun.MemoryPressureWarning
+	var combined UDPNATDiagnostics
+	for range 2 {
+		s := newIdleUDPNATService(nil, nil, time.Minute)
+		s.start(func() tun.MemoryPressure { return pressure })
+		t.Cleanup(func() { _ = s.Close() })
+		s.queuedBytes.Store(udpNATServiceQueueLimit/2 - 1)
+		if !s.reserveQueueBytes(1, false) || s.reserveQueueBytes(1, false) {
+			t.Fatal("warning did not halve the backlog limit")
+		}
+		if !s.reserveQueueBytes(1, true) {
+			t.Fatal("warning prevented an empty queue making progress")
+		}
+		addUDPNATDiagnostics(&combined, s.diagnostics())
+		s.queuedBytes.Store(udpNATServiceQueueLimit)
+		if s.reserveQueueBytes(1, true) {
+			t.Fatal("empty session exceeded hard service budget")
+		}
+		s.queuedBytes.Store(0)
+	}
+	if combined.QueueByteCapacity != udpNATServiceQueueLimit {
+		t.Fatalf("combined warning budget %d", combined.QueueByteCapacity)
+	}
+	pressure = tun.MemoryPressureCritical
+	s := newIdleUDPNATService(nil, nil, time.Minute)
+	s.start(func() tun.MemoryPressure { return pressure })
+	defer s.Close()
+	c := &udpNATConn{service: s, packetSignal: make(chan struct{}, 1)}
+	c.enqueuePacketLocked(buf.NewSize(1024), M.Socksaddr{})
+	dropped := buf.NewSize(1024)
+	c.enqueuePacketLocked(dropped, M.Socksaddr{})
+	if d := s.diagnostics(); d.QueueDepth != 1 || d.QueueByteCapacity != 0 || d.QueueDrops != 1 || dropped.Cap() != 0 {
+		t.Fatalf("critical pressure: %+v", d)
+	}
+	pressure = tun.MemoryPressureNone
+	c.enqueuePacketLocked(buf.NewSize(1024), M.Socksaddr{})
+	if d := s.diagnostics(); d.QueueDepth != 2 || d.QueueByteCapacity != udpNATServiceQueueLimit {
+		t.Fatalf("recovery: %+v", d)
+	}
+	for range 2 {
+		pkt, ok := c.dequeuePacketLocked()
+		if !ok {
+			t.Fatal("queued packet lost")
+		}
+		pkt.buffer.Release()
+	}
+	if s.queuedBytes.Load() != 0 {
+		t.Fatal("memory reservation survived drain")
 	}
 }
