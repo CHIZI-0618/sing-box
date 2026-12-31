@@ -12,7 +12,6 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/settings"
-	"github.com/sagernet/sing-box/common/udpio"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/control"
@@ -43,12 +42,11 @@ type Listener struct {
 	socketControl            control.Func
 	disableMultipathTCP      bool
 
-	tcpListener          net.Listener
-	systemProxy          settings.SystemProxy
-	udpConn              *net.UDPConn
-	udpAddr              M.Socksaddr
-	udpReadAccess        sync.RWMutex
-	udpBatchReader       udpio.OOBPacketBatchReadWaiter
+	tcpListener net.Listener
+	systemProxy settings.SystemProxy
+	udpConn     *net.UDPConn
+	udpAddr     M.Socksaddr
+	udpBatchState
 	packetOutbound       chan *N.PacketBuffer
 	packetOutboundClosed chan struct{}
 	shutdown             atomic.Bool

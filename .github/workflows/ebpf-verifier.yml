@@ -76,13 +76,13 @@ jobs:
       # Sniffing and UDP session handling must also work without an eBPF inbound.
       - name: Test non-eBPF integration build
         run: |
-          go test ./adapter ./common/dialer ./common/udpio ./daemon ./route
+          go test ./adapter ./common/dialer ./common/listener ./common/process ./common/udpio ./daemon ./route
           go test -tags with_tailscale ./service/derp
 
       - name: Test sing-box integration
         run: |
           go test -tags with_ebpf \
-            ./adapter ./common/dialer ./common/listener ./common/udpio ./internal/ebpfcleanup ./protocol/ebpf ./protocol/ikev2 ./protocol/openvpn ./protocol/redirect ./route ./daemon ./cmd/sing-box .
+            ./adapter ./common/dialer ./common/listener ./common/process ./common/udpio ./internal/ebpfcleanup ./protocol/ebpf ./protocol/ikev2 ./protocol/openvpn ./protocol/redirect ./route ./daemon ./cmd/sing-box .
           go test -count=1 -race -tags with_ebpf,with_tailscale ./service/derp
           go test -run '^$' -tags with_ebpf,with_tailscale,with_wireguard,with_netbird ./protocol/tailscale ./protocol/wireguard ./protocol/netbird
 

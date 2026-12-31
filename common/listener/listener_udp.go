@@ -11,7 +11,6 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/redir"
-	"github.com/sagernet/sing-box/common/udpio"
 	"github.com/sagernet/sing/common/buf"
 	sBufio "github.com/sagernet/sing/common/bufio"
 	"github.com/sagernet/sing/common/control"
@@ -21,10 +20,6 @@ import (
 )
 
 const udpOutputBatchSize = 128
-
-type oobPacketBatchHandler interface {
-	NewOOBPacketBatch(buffers []*buf.Buffer, oobs [][]byte, sources []M.Socksaddr)
-}
 
 func (l *Listener) ListenUDP() (net.PacketConn, error) {
 	return l.ListenUDPWithConfig(net.ListenConfig{})
@@ -146,15 +141,8 @@ func (l *Listener) PacketWriter() N.PacketWriter {
 func (l *Listener) loopUDPIn() {
 	defer close(l.packetOutboundClosed)
 	if l.oobPacketHandler != nil {
-		if batchHandler, isBatchHandler := l.oobPacketHandler.(oobPacketBatchHandler); isBatchHandler {
-			if readWaiter, created := udpio.NewOOBPacketBatchReadWaiter(l.udpConn, 1024); created {
-				readWaiter.InitializeReadWaiter(N.ReadWaitOptions{BatchSize: sBufio.DefaultPacketReadBatchSize})
-				l.udpReadAccess.Lock()
-				l.udpBatchReader = readWaiter
-				l.udpReadAccess.Unlock()
-				l.loopUDPInOOBBatch(batchHandler, readWaiter)
-				return
-			}
+		if l.tryOOBPacketBatch() {
+			return
 		}
 	} else {
 		if batchHandler, isBatchHandler := l.packetHandler.(adapter.PacketBatchHandler); isBatchHandler {
@@ -229,38 +217,6 @@ func (l *Listener) loopUDPIn() {
 				readCount = 0
 				runtime.Gosched()
 			}
-		}
-	}
-}
-
-func (l *Listener) UDPReadDiagnostics() (udpio.OOBPacketBatchReadDiagnostics, bool) {
-	l.udpReadAccess.RLock()
-	reader := l.udpBatchReader
-	l.udpReadAccess.RUnlock()
-	if reader == nil {
-		return udpio.OOBPacketBatchReadDiagnostics{}, false
-	}
-	return reader.Diagnostics(), true
-}
-
-func (l *Listener) loopUDPInOOBBatch(handler oobPacketBatchHandler, reader udpio.OOBPacketBatchReadWaiter) {
-	batchSize := sBufio.DefaultPacketReadBatchSize
-	for {
-		fullBatchesBefore := reader.Diagnostics().FullBatches
-		buffers, oobs, sources, err := reader.WaitReadOOBPackets()
-		if err != nil {
-			buf.ReleaseMulti(buffers)
-			if l.shutdown.Load() && E.IsClosed(err) {
-				return
-			}
-			l.udpConn.Close()
-			l.logger.Error("UDP listener closed: ", err)
-			return
-		}
-		fullBatch := len(buffers) >= batchSize || reader.Diagnostics().FullBatches > fullBatchesBefore
-		handler.NewOOBPacketBatch(buffers, oobs, sources)
-		if fullBatch {
-			runtime.Gosched()
 		}
 	}
 }
