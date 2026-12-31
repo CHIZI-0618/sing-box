@@ -556,24 +556,25 @@ func (d *DefaultDialer) NewUDPListenerConn(logger logger.Logger, network string,
 	if d.autoDetectBindFunc == nil || d.networkManager.InterfaceMonitor() == nil || d.netns != "" {
 		return conn
 	}
-	return tun.NewUDPEgressConn(conn, d.udpEgressOptions(network, logger))
+	options := d.udpEgressOptions(network, logger)
+	options.Control = AppendEBPFSelfBypass(d.networkManager, options.Control)
+	return tun.NewUDPEgressConn(conn, options)
 }
+
+type udpEgressAddFunc = func(int, netip.Prefix, control.Func) (func(), error)
 
 func (d *DefaultDialer) WatchUDPEgress(network string, logger logger.Logger, add func(interfaceIndex int, prefix netip.Prefix, control control.Func) (remove func(), err error)) (stop func()) {
 	if d.autoDetectBindFunc == nil || d.networkManager.InterfaceMonitor() == nil || d.netns != "" {
 		return nil
 	}
-	return tun.WatchUDPEgress(d.udpEgressOptions(network, logger), add)
+	return tun.WatchUDPEgress(d.udpEgressOptions(network, logger), d.trackUDPEgressAdd(add))
 }
 
 func (d *DefaultDialer) udpEgressOptions(network string, logger logger.Logger) tun.UDPEgressOptions {
-	// sing-tun binds each member to its interface before running Control.
-	// A second SO_BINDTOIFINDEX can fail with EPERM even for the same index.
-	memberControl := control.Append(d.udpListener.Control, d.networkManager.ProtectFunc())
 	return tun.UDPEgressOptions{
 		Logger:           logger,
 		Network:          network,
-		Control:          AppendEBPFSelfBypass(d.networkManager, memberControl),
+		Control:          d.udpEgressControl(),
 		InterfaceFinder:  d.networkManager.InterfaceFinder(),
 		InterfaceMonitor: d.networkManager.InterfaceMonitor(),
 		IsExempt: func() bool {

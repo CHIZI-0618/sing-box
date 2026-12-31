@@ -125,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           go test -c -race -tags with_ebpf -o "$RUNNER_TEMP/dialer.test" ./common/dialer
-          sudo "$RUNNER_TEMP/dialer.test" -test.v -test.run '^Test(TrackPacketConnRegistersOnlyBoundSocket|OpenUDPRollsBackFailedBind)$' \
+          sudo "$RUNNER_TEMP/dialer.test" -test.v -test.run '^Test(TrackPacketConnRegistersOnlyBoundSocket|OpenUDPRollsBackFailedBind|UDPEgressMemberLifecycle|DefaultDialerLazyTFOSelfBypassLifecycle)$' \
             2>&1 | tee -a verifier.log
           go test -c -race -tags with_ebpf,ebpf_integration -o "$RUNNER_TEMP/ebpf.test" ./protocol/ebpf
           sudo env SING_EBPF_INTEGRATION=1 unshare -n "$RUNNER_TEMP/ebpf.test" \

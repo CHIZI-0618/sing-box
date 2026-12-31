@@ -169,6 +169,41 @@ func appendEBPFSelfBypassDialer(networkManager adapter.NetworkManager, dialer *n
 	}
 }
 
+func (d *DefaultDialer) udpEgressControl() control.Func {
+	if ebpfsocket.RegistryFrom(d.networkManager) == nil {
+		return d.udpListener.Control
+	}
+	// sing-tun has already bound the member to its interface. Repeating
+	// SO_BINDTOIFINDEX here can fail with EPERM even for the same index.
+	return control.Append(d.udpListener.Control, d.networkManager.ProtectFunc())
+}
+
+// WatchUDPEgress supplies a remove callback per member. Bind registrations
+// to that member, including sockets opened before a failed add.
+func (d *DefaultDialer) trackUDPEgressAdd(add udpEgressAddFunc) udpEgressAddFunc {
+	if ebpfsocket.RegistryFrom(d.networkManager) == nil {
+		return add
+	}
+	return func(index int, prefix netip.Prefix, base control.Func) (func(), error) {
+		tracker := d.selfBypassTracker()
+		if tracker == nil {
+			return add(index, prefix, base)
+		}
+		attempt := newSelfBypassDialAttempt(tracker)
+		remove, err := add(index, prefix, control.Append(base, func(_, _ string, raw syscall.RawConn) error {
+			return attempt.register(raw)
+		}))
+		if err != nil {
+			attempt.cleanup()
+			return nil, err
+		}
+		return sync.OnceFunc(func() {
+			attempt.cleanup()
+			remove()
+		}), nil
+	}
+}
+
 // OpenUDP hands socket ownership to the transport. Roll back registration
 // on a failed bind before OpenUDP retries on a different interface.
 func (d *DefaultDialer) openUDPWithSelfBypass(addr netip.Addr, base control.Func, open func(netip.Addr, control.Func) error) error {

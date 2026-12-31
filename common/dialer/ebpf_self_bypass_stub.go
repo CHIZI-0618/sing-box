@@ -21,6 +21,10 @@ func appendEBPFOutboundPortReservation(_ adapter.NetworkManager, controlFunc con
 	return controlFunc
 }
 
+func (d *DefaultDialer) udpEgressControl() control.Func { return d.udpListener.Control }
+
+func (*DefaultDialer) trackUDPEgressAdd(add udpEgressAddFunc) udpEgressAddFunc { return add }
+
 func (d *DefaultDialer) openUDPWithSelfBypass(addr netip.Addr, base control.Func, open func(netip.Addr, control.Func) error) error {
 	return open(addr, base)
 }

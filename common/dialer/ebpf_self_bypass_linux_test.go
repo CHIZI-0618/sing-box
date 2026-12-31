@@ -158,6 +158,51 @@ func TestOpenUDPRollsBackFailedBind(t *testing.T) {
 	assertTrackerCapacitySlot(t, tracker, true)
 }
 
+func TestUDPEgressMemberLifecycle(t *testing.T) {
+	tracker, err := commonEBPF.NewSelfBypassWithCapacity(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tracker.Close()
+	requireBPFPrivilegeOrSkip(t, tracker)
+	d := &DefaultDialer{networkManager: &selfBypassTestNetworkManager{tracker: tracker}}
+	busy, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	address := busy.LocalAddr().String()
+	var removes, controls int
+	add := d.trackUDPEgressAdd(func(_ int, _ netip.Prefix, configure control.Func) (func(), error) {
+		config := net.ListenConfig{Control: configure}
+		conn, err := config.ListenPacket(t.Context(), "udp4", address)
+		if err != nil {
+			return nil, err
+		}
+		return func() {
+			defer conn.Close()
+			removes++
+			assertTrackerCapacitySlot(t, tracker, true)
+		}, nil
+	})
+	base := func(_, _ string, _ syscall.RawConn) error { controls++; return nil }
+	if _, err := add(1, netip.Prefix{}, base); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("expected busy socket, got %v", err)
+	}
+	assertTrackerCapacitySlot(t, tracker, true)
+	address = "127.0.0.1:0"
+	remove, err := add(1, netip.Prefix{}, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertTrackerCapacitySlot(t, tracker, false)
+	remove()
+	remove()
+	if removes != 1 || controls != 2 {
+		t.Fatalf("got %d removes and %d controls", removes, controls)
+	}
+}
+
 func TestTrackPacketConnRegistersOnlyBoundSocket(t *testing.T) {
 	tracker, err := commonEBPF.NewSelfBypassWithCapacity(1)
 	if err != nil {
