@@ -34,6 +34,7 @@ import (
 )
 
 type recordingSelfBypassRecord struct {
+	raw                syscall.RawConn
 	fd                 int
 	registerCount      int
 	unregisterCount    int
@@ -76,7 +77,7 @@ func (r *recordingSelfBypassRegistry) RegisterSocket(rawConn syscall.RawConn) (c
 	r.nextCookie++
 	cookie := r.nextCookie
 	r.cookieByFD[socketFD] = cookie
-	r.records[cookie] = &recordingSelfBypassRecord{fd: socketFD, registerCount: 1}
+	r.records[cookie] = &recordingSelfBypassRecord{raw: rawConn, fd: socketFD, registerCount: 1}
 	return commonEBPF.SocketRegistration{Cookie: cookie}, nil
 }
 
@@ -101,8 +102,9 @@ func (r *recordingSelfBypassRegistry) UnregisterCookie(cookie uint64) error {
 	}
 	rec.unregisterCount++
 	if rec.unregisterCount == 1 {
-		_, err := syscall.GetsockoptInt(rec.fd, syscall.SOL_SOCKET, syscall.SO_TYPE)
-		rec.fdOpenAtUnregister = err == nil
+		// A new member may already have reused the descriptor number.
+		rec.fdOpenAtUnregister = rec.raw.Control(func(uintptr) {}) == nil
+		delete(r.cookieByFD, rec.fd)
 	}
 	return nil
 }
@@ -480,12 +482,22 @@ func TestServerEndpointRegistrationFailureClosesListener(t *testing.T) {
 }
 
 func TestServerEndpointDeviceStartFailureCleansUpEgressConn(t *testing.T) {
+	testServerEgressLifecycle(t, errors.New("injected device start failure"))
+}
+
+func TestServerEndpointEgressInterfaceChange(t *testing.T) {
+	testServerEgressLifecycle(t, nil)
+}
+
+func testServerEgressLifecycle(t *testing.T, injectedErr error) {
+	t.Helper()
 	loIface, nonDefaultIface := findLoopbackAndBroadcastIPv4Interfaces(t)
 	if loIface == nil || nonDefaultIface == nil {
 		t.Skip("no suitable loopback + broadcast IPv4 interface pair available for UDPEgressConn test")
 	}
 
 	registry := newRecordingSelfBypassRegistry()
+	nonDefaultIface.Addresses = nonDefaultIface.Addresses[:1]
 	finder := &testTrackingInterfaceFinder{interfaces: []control.Interface{*loIface, *nonDefaultIface}}
 	monitor := &testStaticInterfaceMonitor{defaultIface: loIface}
 	nm := &testOpenVPNNetworkManager{
@@ -498,7 +510,6 @@ func TestServerEndpointDeviceStartFailureCleansUpEgressConn(t *testing.T) {
 	defer cancelLoop()
 
 	listenPort := allocateFreeTestUDPPort(t)
-	injectedErr := errors.New("injected device start failure")
 	stubDev := newStubOpenVPNDevice(injectedErr)
 	defer stubDev.Close()
 
@@ -524,28 +535,52 @@ func TestServerEndpointDeviceStartFailureCleansUpEgressConn(t *testing.T) {
 		return nil
 	})
 	startErr := ep.Start(adapter.StartStatePostStart, scope)
+	defer scope.Close()
 	if !errors.Is(startErr, injectedErr) {
-		t.Fatalf("expected injected device start error, got: %v", startErr)
+		t.Fatalf("Start returned %v, want %v", startErr, injectedErr)
 	}
-	if got := len(registry.snapshot()); got < 2 {
-		t.Fatalf("expected primary + at least 1 egress member registered before rollback, got %d", got)
+	if got := len(registry.snapshot()); got != 2 || finder.activeCallbacks.Load() != 1 {
+		t.Fatalf("expected primary, one member and one watcher, got %d sockets and %d watchers", got, finder.activeCallbacks.Load())
 	}
-	if finder.activeCallbacks.Load() <= 0 {
-		t.Fatalf("expected active InterfaceFinder callback before scope.Close, got %d", finder.activeCallbacks.Load())
+
+	var removed uint64
+	if injectedErr == nil {
+		update := func(interfaces ...control.Interface) {
+			finder.interfaces = interfaces
+			for elem := finder.callbacks.Front(); elem != nil; elem = elem.Next() {
+				elem.Value(interfaces)
+			}
+		}
+		update(*loIface)
+		for cookie, rec := range registry.snapshot() {
+			if errors.Is(rec.raw.Control(func(uintptr) {}), net.ErrClosed) {
+				if removed != 0 {
+					t.Fatal("removing the member also closed the primary")
+				}
+				removed = cookie
+			}
+		}
+		if removed == 0 {
+			t.Fatal("removed member still open")
+		}
+		// sing-tun closes removed sockets internally. The next add must
+		// reclaim their registration before acquiring another slot.
+		update(*loIface, *nonDefaultIface)
+		records := registry.snapshot()
+		if len(records) != 3 || records[removed].unregisterCount != 1 {
+			t.Fatalf("member replacement did not reclaim cookie %d: %+v", removed, records)
+		}
 	}
 
 	if err := scope.Close(); err != nil {
 		t.Fatalf("unexpected scope.Close error: %v", err)
 	}
-
 	if got := finder.activeCallbacks.Load(); got != 0 {
-		t.Fatalf("InterfaceFinder callback leaked after device start failure: active=%d", got)
+		t.Fatalf("InterfaceFinder callback leaked after close: active=%d", got)
 	}
-
-	// The anchor and every live member must unregister before their FDs close.
 	for cookie, rec := range registry.snapshot() {
-		if rec.registerCount != 1 || rec.unregisterCount != 1 || !rec.fdOpenAtUnregister {
-			t.Errorf("socket %d did not unregister once while open: %+v", cookie, rec)
+		if rec.registerCount != 1 || rec.unregisterCount != 1 || rec.fdOpenAtUnregister != (cookie != removed) {
+			t.Errorf("unexpected registration lifecycle for socket %d: %+v", cookie, rec)
 		}
 	}
 
@@ -553,13 +588,13 @@ func TestServerEndpointDeviceStartFailureCleansUpEgressConn(t *testing.T) {
 	egressAddr := nonDefaultIface.Addresses[0].Addr()
 	rebindEgress, err := net.ListenUDP("udp4", &net.UDPAddr{IP: egressAddr.AsSlice(), Port: int(listenPort)})
 	if err != nil {
-		t.Fatalf("expected egress member socket on %s:%d to be closed on device.Start failure, got: %v", egressAddr, listenPort, err)
+		t.Fatalf("expected egress member socket on %s:%d to be closed after scope.Close, got: %v", egressAddr, listenPort, err)
 	}
 	_ = rebindEgress.Close()
 
 	rebindWildcard, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: int(listenPort)})
 	if err != nil {
-		t.Fatalf("expected primary wildcard port %d to be released after rollback, got: %v", listenPort, err)
+		t.Fatalf("expected primary wildcard port %d to be released after scope.Close, got: %v", listenPort, err)
 	}
 	_ = rebindWildcard.Close()
 }
