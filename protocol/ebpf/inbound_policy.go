@@ -244,11 +244,11 @@ func (i *Inbound) refreshSharedBypassRuleSetsLocked(startup bool) error {
 }
 func (i *Inbound) refreshRuleSetsLocked(shared, startup bool) error {
 	state, name, initial := i.ruleSetScope(shared)
-	var prefixes []netip.Prefix
+	var builder netipx.IPSetBuilder
 	for _, ruleSet := range state.ruleSets {
 		if slices.Contains(state.routeSets, ruleSet.Name()) {
 			if pure, ok := R.StaticDestinationPrefixes(ruleSet); ok {
-				prefixes = append(prefixes, pure...)
+				addDynamicPrefixes(&builder, pure)
 			} else if startup {
 				i.logger.Debug("skip non-static route bypass rule-set: ", ruleSet.Name())
 			}
@@ -259,14 +259,10 @@ func (i *Inbound) refreshRuleSetsLocked(shared, startup bool) error {
 			i.logger.Warn(name, ": no destination IP CIDR rules found in rule-set: ", ruleSet.Name())
 		}
 		for _, ipSet := range ipSets {
-			prefixes = append(prefixes, ipSet.Prefixes()...)
+			builder.AddSet(ipSet)
 		}
 	}
-	dynamic, err := i.compileBypassCIDRDecisions(prefixes)
-	if err != nil {
-		return err
-	}
-	policy, err := i.combineDestinationDecisions(initial, dynamic)
+	policy, err := compileDestinationPassSet(&builder, initial)
 	if err != nil {
 		return err
 	}
@@ -308,7 +304,7 @@ func (i *Inbound) sharedStartingPolicy() ([]commonEBPF.CIDRDecision, error) {
 	if policy := i.sharedDestinationPolicy.Load(); policy != nil {
 		return *policy, nil
 	}
-	return i.combineDestinationDecisions(i.sharedInitialDestinations, nil)
+	return compileDestinationPassSet(new(netipx.IPSetBuilder), i.sharedInitialDestinations)
 }
 
 func (i *Inbound) applyRuleSetPolicyToBackends(state *bypassRuleSetState, name string, policy []commonEBPF.CIDRDecision, targets []bypassPolicyBackend) error {
@@ -347,13 +343,22 @@ func (i *Inbound) applyRuleSetPolicyToBackends(state *bypassRuleSetState, name s
 	return nil
 }
 
-func (i *Inbound) compileBypassCIDRDecisions(prefixes []netip.Prefix) ([]commonEBPF.CIDRDecision, error) {
-	var builder netipx.IPSetBuilder
+func addDynamicPrefixes(builder *netipx.IPSetBuilder, prefixes []netip.Prefix) {
 	for _, prefix := range prefixes {
-		if !prefix.IsValid() {
-			continue
+		if prefix.IsValid() {
+			builder.AddPrefix(prefix.Masked())
 		}
-		builder.AddPrefix(prefix.Masked())
+	}
+}
+
+// Combine static passes with the rule sets before canonicalizing. Never
+// convert an intercept or an invalid static decision into a bypass.
+func compileDestinationPassSet(builder *netipx.IPSetBuilder, static []commonEBPF.CIDRDecision) ([]commonEBPF.CIDRDecision, error) {
+	for _, decision := range static {
+		if decision.Action != commonEBPF.DecisionPass || !decision.Prefix.IsValid() {
+			return nil, E.New("invalid eBPF destination pass decision")
+		}
+		builder.AddPrefix(decision.Prefix.Masked())
 	}
 	set, err := builder.IPSet()
 	if err != nil {
@@ -365,17 +370,4 @@ func (i *Inbound) compileBypassCIDRDecisions(prefixes []netip.Prefix) ([]commonE
 		decisions = append(decisions, commonEBPF.CIDRDecision{Prefix: prefix, Action: commonEBPF.DecisionPass})
 	}
 	return decisions, nil
-}
-
-func (i *Inbound) combineDestinationDecisions(
-	static, dynamic []commonEBPF.CIDRDecision,
-) ([]commonEBPF.CIDRDecision, error) {
-	prefixes := make([]netip.Prefix, 0, len(static)+len(dynamic))
-	for _, decision := range append(append([]commonEBPF.CIDRDecision(nil), static...), dynamic...) {
-		if decision.Action != commonEBPF.DecisionPass || !decision.Prefix.IsValid() {
-			return nil, E.New("invalid eBPF destination pass decision")
-		}
-		prefixes = append(prefixes, decision.Prefix)
-	}
-	return i.compileBypassCIDRDecisions(prefixes)
 }

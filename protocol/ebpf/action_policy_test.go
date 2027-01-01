@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"testing"
 
+	"go4.org/netipx"
+
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 )
 
@@ -116,19 +118,16 @@ func TestCompileProcessUIDPolicyUsesExcludeActionsByDefault(t *testing.T) {
 }
 
 func TestCombineDestinationDecisionsRetainsStaticPasses(t *testing.T) {
-	inbound := &Inbound{}
-	combined, err := inbound.combineDestinationDecisions(
-		[]commonEBPF.CIDRDecision{{
-			Prefix: netip.MustParsePrefix("192.168.0.0/16"), Action: commonEBPF.DecisionPass,
-		}},
-		[]commonEBPF.CIDRDecision{{
-			Prefix: netip.MustParsePrefix("203.0.113.0/24"), Action: commonEBPF.DecisionPass,
-		}},
-	)
+	var builder netipx.IPSetBuilder
+	addDynamicPrefixes(&builder, []netip.Prefix{{}, netip.MustParsePrefix("203.0.113.1/25"), netip.MustParsePrefix("203.0.113.128/25")})
+	combined, err := compileDestinationPassSet(&builder, []commonEBPF.CIDRDecision{
+		{Prefix: netip.MustParsePrefix("192.168.0.0/16"), Action: commonEBPF.DecisionPass},
+		{Prefix: netip.MustParsePrefix("203.0.113.0/26"), Action: commonEBPF.DecisionPass},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(combined) != 2 {
+	if len(combined) != 2 || combined[1].Prefix != netip.MustParsePrefix("203.0.113.0/24") {
 		t.Fatalf("combined decisions = %+v, want static and dynamic pass entries", combined)
 	}
 }
@@ -213,5 +212,36 @@ func TestUIDRangeBoundaries(t *testing.T) {
 	original := uidRange{Start: 100, End: 200}
 	if got := subtractUIDRanges([]uidRange{original}, []uidRange{{Start: 1, End: 10}}); len(got) != 1 || got[0] != original {
 		t.Fatalf("unrelated exclusion expanded range: %v", got)
+	}
+}
+
+func BenchmarkCombineDestination(b *testing.B) {
+	var ips netipx.IPSetBuilder
+	for n := 0; n < 1024; n++ {
+		ips.AddPrefix(netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(n >> 8), byte(n), 0}), 25))
+	}
+	set, err := ips.IPSet()
+	if err != nil {
+		b.Fatal(err)
+	}
+	static := []commonEBPF.CIDRDecision{{Prefix: netip.MustParsePrefix("203.0.113.0/24"), Action: commonEBPF.DecisionPass}}
+	for b.Loop() {
+		var builder netipx.IPSetBuilder
+		builder.AddSet(set)
+		policy, err := compileDestinationPassSet(&builder, static)
+		if err != nil || len(policy) != 1025 {
+			b.Fatal(len(policy), err)
+		}
+	}
+}
+
+func TestRejectInvalidStaticDestinationPasses(t *testing.T) {
+	for _, decision := range []commonEBPF.CIDRDecision{
+		{Action: commonEBPF.DecisionPass},
+		{Action: commonEBPF.DecisionIntercept, Prefix: netip.MustParsePrefix("2001:db8::/32")},
+	} {
+		if _, err := compileDestinationPassSet(new(netipx.IPSetBuilder), []commonEBPF.CIDRDecision{decision}); err == nil {
+			t.Fatalf("accepted %+v", decision)
+		}
 	}
 }
