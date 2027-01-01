@@ -23,11 +23,6 @@ func (r *udpSessionRegistry[S]) load(key udpSessionKey) (S, bool) {
 	return state, loaded
 }
 
-func (r *udpSessionRegistry[S]) current(key udpSessionKey, expected S) bool {
-	state, loaded := r.load(key)
-	return loaded && state == expected
-}
-
 func (r *udpSessionRegistry[S]) loadOrCreate(key udpSessionKey, create func() S) S {
 	if state, loaded := r.load(key); loaded {
 		return state

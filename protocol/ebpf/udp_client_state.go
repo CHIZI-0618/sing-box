@@ -266,22 +266,6 @@ func (t *udpClientTable) count() int {
 	return t.sessions.count()
 }
 
-func (t *udpClientTable) setDirectBinding(
-	key udpSessionKey,
-	destination netip.AddrPort,
-	sourceMAC net.HardwareAddr,
-	socketCookie uint64,
-) {
-	state := t.loadOrCreate(key)
-	state.access.Lock()
-	defer state.access.Unlock()
-	if len(sourceMAC) > 0 {
-		state.sourceMAC = append(state.sourceMAC[:0], sourceMAC...)
-	}
-	state.socketCookie = socketCookie
-	state.bindings.set(destination, udpRedirectBinding{})
-}
-
 // Match the current publication, including its owner and network generation.
 // A kernel activity refresh changes only LastSeenNS. The route may already
 // have been released when the tuple is reused, so always check the live state.
@@ -427,10 +411,6 @@ func (t *udpClientTable) setDirectReplyBinding(
 		expected.replyAliasCount++
 		return true
 	})
-}
-
-func (t *udpClientTable) delete(key udpSessionKey, expected *udpClientState) []netip.Addr {
-	return t.deleteWithCleanup(key, expected).cgroupRedirects
 }
 
 func (t *udpClientTable) deleteWithCleanup(key udpSessionKey, expected *udpClientState) udpSessionCleanup {

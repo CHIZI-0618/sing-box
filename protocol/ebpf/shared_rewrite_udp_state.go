@@ -71,14 +71,6 @@ func (t *sharedUDPClientTable) load(key udpSessionKey) (*sharedUDPClientState, b
 	return t.sessions.load(key)
 }
 
-func (t *sharedUDPClientTable) current(key udpSessionKey, expectedState *sharedUDPClientState) bool {
-	return t.sessions.current(key, expectedState)
-}
-
-func (t *sharedUDPClientTable) loadOrCreate(key udpSessionKey) *sharedUDPClientState {
-	return t.sessions.loadOrCreate(key, newSharedUDPClientState)
-}
-
 func newSharedUDPClientState() *sharedUDPClientState {
 	return new(sharedUDPClientState)
 }
@@ -125,11 +117,6 @@ func (t *sharedUDPClientTable) claimNATState(key udpSessionKey) *sharedUDPClient
 	})
 }
 
-func (t *sharedUDPClientTable) cachedOriginal(client netip.AddrPort, redirectAddress netip.Addr) (sharedUDPOriginalDestination, bool) {
-	_, original, _, loaded := t.cachedPacketState(client, redirectAddress)
-	return original, loaded
-}
-
 func (t *sharedUDPClientTable) cachedPacketState(
 	client netip.AddrPort,
 	redirectAddress netip.Addr,
@@ -159,30 +146,6 @@ func (t *sharedUDPClientTable) cachedPacketState(
 	return clientReference.key, original, bindingReady, true
 }
 
-func (t *sharedUDPClientTable) setBinding(
-	key udpSessionKey,
-	destination netip.AddrPort,
-	redirectAddress netip.Addr,
-	connected bool,
-) []netip.Addr {
-	releases, _ := t.setBindingState(
-		key,
-		redirectAddress,
-		sharedUDPRedirectReference{client: key.Source, address: redirectAddress},
-		sharedUDPOriginalDestination{
-			original: ECommon.OriginalDestination{
-				Destination:  destination,
-				ConnectedUDP: connected,
-			},
-		},
-	)
-	addresses := make([]netip.Addr, 0, len(releases))
-	for _, release := range releases {
-		addresses = append(addresses, release.reference.address)
-	}
-	return addresses
-}
-
 func (t *sharedUDPClientTable) setSharedBinding(
 	key udpSessionKey,
 	original ECommon.OriginalDestination,
@@ -198,29 +161,6 @@ func (t *sharedUDPClientTable) setSharedBinding(
 			sharedFlow: flow,
 		},
 	)
-}
-
-func (t *sharedUDPClientTable) setReplyBinding(
-	key udpSessionKey,
-	expectedState *sharedUDPClientState,
-	destination netip.AddrPort,
-	redirectAddress netip.Addr,
-) ([]netip.Addr, bool) {
-	releases, installed := t.setExistingBindingState(
-		key,
-		expectedState,
-		redirectAddress,
-		sharedUDPRedirectReference{client: key.Source, address: redirectAddress},
-		sharedUDPOriginalDestination{
-			original:   ECommon.OriginalDestination{Destination: destination},
-			replyAlias: true,
-		},
-	)
-	addresses := make([]netip.Addr, 0, len(releases))
-	for _, release := range releases {
-		addresses = append(addresses, release.reference.address)
-	}
-	return addresses, installed
 }
 
 func (t *sharedUDPClientTable) setSharedReplyBinding(
@@ -358,19 +298,6 @@ func (s *sharedUDPClientState) deleteUnusedOriginalLocked(address netip.Addr) bo
 	}
 	s.originals.remove(address)
 	return true
-}
-
-func (t *sharedUDPClientTable) delete(key udpSessionKey, expectedState *sharedUDPClientState) []netip.Addr {
-	releases := t.deleteClient(key, expectedState)
-	addresses := make([]netip.Addr, 0, len(releases))
-	for _, release := range releases {
-		addresses = append(addresses, release.reference.address)
-	}
-	return addresses
-}
-
-func (t *sharedUDPClientTable) deleteShared(key udpSessionKey, expectedState *sharedUDPClientState) []sharedUDPRedirectRelease {
-	return t.deleteClient(key, expectedState)
 }
 
 func (t *sharedUDPClientTable) deleteClient(key udpSessionKey, expectedState *sharedUDPClientState) []sharedUDPRedirectRelease {

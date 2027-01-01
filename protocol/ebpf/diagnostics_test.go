@@ -611,7 +611,7 @@ func TestDiagnosticsUDPSessionCountIncludesSharedPacketRewriteClients(t *testing
 	inbound := &Inbound{udpTimeout: time.Minute}
 	shared := newSharedRewrite(inbound, option.EBPFSharedOptions{})
 	inbound.setSharedRewrite(shared)
-	shared.sharedUDPClientTable.loadOrCreate(udpSessionKey{
+	shared.sharedUDPClientTable.claimNATState(udpSessionKey{
 		Source: netip.MustParseAddrPort("192.0.2.1:12345"),
 		Scope:  udpSessionScopeSharedRewrite,
 	})

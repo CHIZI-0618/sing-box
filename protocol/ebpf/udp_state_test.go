@@ -3,7 +3,6 @@
 package ebpf
 
 import (
-	"bytes"
 	"net"
 	"net/netip"
 	"testing"
@@ -11,26 +10,21 @@ import (
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 )
 
-func TestUDPDirectBinding(t *testing.T) {
-	var table udpClientTable
-	client := netip.MustParseAddrPort("192.0.2.10:53000")
-	key := udpSessionKey{Source: client, Scope: udpSessionScopeLocalTC, SocketCookie: 42}
-	destination := netip.MustParseAddrPort("1.1.1.1:53")
-	sourceMAC := net.HardwareAddr{0x02, 0, 0, 0, 0, 1}
-	table.setDirectBinding(key, destination, sourceMAC, 42)
-	state, loaded := table.load(key)
-	if !loaded {
-		t.Fatal("client state was not created")
+// Seed a TC binding without requiring a live kernel return route.
+func (t *udpClientTable) setDirectBinding(
+	key udpSessionKey,
+	destination netip.AddrPort,
+	sourceMAC net.HardwareAddr,
+	socketCookie uint64,
+) {
+	state := t.loadOrCreate(key)
+	state.access.Lock()
+	defer state.access.Unlock()
+	if len(sourceMAC) > 0 {
+		state.sourceMAC = append(state.sourceMAC[:0], sourceMAC...)
 	}
-	if _, loaded := state.redirectBinding(destination); !loaded {
-		t.Fatal("direct binding was not installed")
-	}
-	if actual := state.sourceMACAddress(); !bytes.Equal(actual, sourceMAC) {
-		t.Fatalf("unexpected source MAC: %s", actual)
-	}
-	if state.processSocketCookie() != 42 {
-		t.Fatalf("unexpected process socket cookie: %d", state.processSocketCookie())
-	}
+	state.socketCookie = socketCookie
+	state.bindings.set(destination, udpRedirectBinding{})
 }
 
 func TestUDPDirectBindingCleanupRetainsAssignmentIdentity(t *testing.T) {
@@ -126,7 +120,7 @@ func TestUDPCgroupBindingLifecycle(t *testing.T) {
 	if !loaded || binding.redirectAddress != redirect || !binding.connected {
 		t.Fatalf("unexpected cgroup binding: %+v", binding)
 	}
-	released := table.delete(key, state)
+	released := table.deleteWithCleanup(key, state).cgroupRedirects
 	if len(released) != 1 || released[0] != redirect {
 		t.Fatalf("unexpected released redirects: %v", released)
 	}
@@ -143,8 +137,8 @@ func TestSharedUDPClientTableSeparatesIngressInterfaces(t *testing.T) {
 	secondRedirect := netip.MustParseAddr("127.128.0.2")
 	firstKey := udpSessionKey{Source: client, Scope: udpSessionScopeSharedRewrite, InterfaceIndex: 10}
 	secondKey := udpSessionKey{Source: client, Scope: udpSessionScopeSharedRewrite, InterfaceIndex: 20}
-	table.setBinding(firstKey, destination, firstRedirect, false)
-	table.setBinding(secondKey, destination, secondRedirect, false)
+	table.setSharedBinding(firstKey, commonEBPF.OriginalDestination{Destination: destination}, firstRedirect, nil)
+	table.setSharedBinding(secondKey, commonEBPF.OriginalDestination{Destination: destination}, secondRedirect, nil)
 	if first, loaded := table.load(firstKey); !loaded || first == nil {
 		t.Fatal("first ingress session is missing")
 	}
@@ -163,7 +157,7 @@ func TestSharedUDPClientStateReplacementKeepsNewBindings(t *testing.T) {
 	key := udpSessionKey{Source: client, Scope: udpSessionScopeSharedRewrite, InterfaceIndex: 10}
 	destination := netip.MustParseAddrPort("1.1.1.1:53")
 	redirect := netip.MustParseAddr("127.0.0.1")
-	table.setBinding(key, destination, redirect, false)
+	table.setSharedBinding(key, commonEBPF.OriginalDestination{Destination: destination}, redirect, nil)
 	oldState, _ := table.load(key)
 	oldState.access.Lock()
 	oldState.natOwned = true
@@ -173,8 +167,8 @@ func TestSharedUDPClientStateReplacementKeepsNewBindings(t *testing.T) {
 		t.Fatal("shared NAT state claim reused the previous generation")
 	}
 	newRedirect := netip.MustParseAddr("127.0.0.2")
-	table.setBinding(key, destination, newRedirect, false)
-	table.deleteShared(key, oldState)
+	table.setSharedBinding(key, commonEBPF.OriginalDestination{Destination: destination}, newRedirect, nil)
+	table.deleteClient(key, oldState)
 	current, loaded := table.load(key)
 	if !loaded || current != claimed {
 		t.Fatal("stale shared cleanup removed the new NAT state")
@@ -287,7 +281,7 @@ func TestUDPDirectReplyBindingChecksGeneration(t *testing.T) {
 	if binding, loaded := state.redirectBinding(reply); !loaded || !binding.replyAlias {
 		t.Fatalf("unexpected reply binding: %+v", binding)
 	}
-	table.delete(key, state)
+	table.deleteWithCleanup(key, state)
 	if table.setDirectReplyBinding(key, state, netip.MustParseAddrPort("9.9.9.9:53")) {
 		t.Fatal("closed session was resurrected")
 	}

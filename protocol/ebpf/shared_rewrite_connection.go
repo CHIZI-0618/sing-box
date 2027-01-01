@@ -146,7 +146,7 @@ func (s *sharedRewrite) preparePacketConnection(key udpSessionKey, source M.Sock
 		clientState:   clientState,
 	}
 	return true, ctx, writer, func(error) {
-		s.releaseFlows(s.sharedUDPClientTable.deleteShared(key, clientState))
+		s.releaseFlows(s.sharedUDPClientTable.deleteClient(key, clientState))
 	}
 }
 
