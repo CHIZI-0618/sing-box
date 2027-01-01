@@ -890,3 +890,39 @@ func TestCgroupReleaseLossUsesLiveSample(t *testing.T) {
 		t.Fatal("failed read left loss sample available")
 	}
 }
+
+func TestDiagnosticsCacheIsolation(t *testing.T) {
+	i := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
+	a := i.EBPFDiagnostics()
+	a.Selections["mutated"] = adapter.EBPFBackendSelection{}
+	if _, ok := i.EBPFDiagnostics().Selections["mutated"]; ok {
+		t.Error("caller changed cached selections")
+	}
+	now := time.Now()
+	i.diagnosticsAPIAt = now
+	i.diagnosticsAPIValue.UDP.Receive = []adapter.EBPFUDPReceiveDiagnostics{{}}
+	i.diagnosticsAPIValue.TC.Assignment.LastAt = &now
+	i.diagnosticsAPIValue.Recovery.CgroupReclaim = &adapter.EBPFCgroupReclaimDiagnostics{}
+	a = i.EBPFDiagnostics()
+	if a.TC.Assignment.LastAt == &now || &a.UDP.Receive[0] == &i.diagnosticsAPIValue.UDP.Receive[0] || a.Recovery.CgroupReclaim == i.diagnosticsAPIValue.Recovery.CgroupReclaim {
+		t.Error("nested diagnostics alias cache")
+	}
+	i.kernelRuntimeAPIAt = now
+	i.kernelRuntimeAPIValue.Programs = []adapter.EBPFProgramDiagnostics{{MapIDs: []uint32{1}}}
+	i.kernelRuntimeAPIValue.MapOccupancy.Maps = []adapter.EBPFMapDiagnostics{{EntryBreakdown: []adapter.EBPFMapEntryCount{{Entries: 3}}}}
+	k := i.EBPFKernelRuntime(t.Context())
+	k.Programs[0].MapIDs[0] = 2
+	k.MapOccupancy.Maps[0].EntryBreakdown[0].Entries = 4
+	k = i.EBPFKernelRuntime(t.Context())
+	if k.Programs[0].MapIDs[0] != 1 || k.MapOccupancy.Maps[0].EntryBreakdown[0].Entries != 3 {
+		t.Error("kernel snapshot changed")
+	}
+}
+
+func BenchmarkEBPFDiagnosticsCached(b *testing.B) {
+	i := &Inbound{dataPlanes: newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")}
+	i.EBPFDiagnostics()
+	for b.Loop() {
+		i.EBPFDiagnostics()
+	}
+}

@@ -4,6 +4,8 @@ package ebpf
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -15,49 +17,64 @@ import (
 // The adapter form keeps daemon and service/api independent of this optional
 // build-tagged package and of sing-ebpf's concrete types.
 func (i *Inbound) EBPFDiagnostics() adapter.EBPFRuntimeDiagnostics {
-	now := time.Now()
 	i.diagnosticsAPIAccess.Lock()
-	defer i.diagnosticsAPIAccess.Unlock()
-	if !i.diagnosticsAPIAt.IsZero() && now.Sub(i.diagnosticsAPIAt) < ebpfDiagnosticsAPICacheTTL {
-		return i.diagnosticsAPIValue
+	now := time.Now()
+	if i.diagnosticsAPIAt.IsZero() || now.Sub(i.diagnosticsAPIAt) >= ebpfDiagnosticsAPICacheTTL {
+		i.diagnosticsAPIValue = adapter.EBPFRuntimeDiagnostics(i.Diagnostics())
+		i.diagnosticsAPIAt = now
 	}
-	diagnostics := diagnosticsForAPI(i.Diagnostics())
-	i.diagnosticsAPIAt = now
-	i.diagnosticsAPIValue = diagnostics
-	return diagnostics
+	snapshot := i.diagnosticsAPIValue
+	i.diagnosticsAPIAccess.Unlock()
+	// Only the private snapshot is shared. Callers own every mutable field.
+	return diagnosticsForAPI(EBPFDiagnostics(snapshot))
+}
+
+func cloneValue[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func diagnosticsForAPI(diagnostics EBPFDiagnostics) adapter.EBPFRuntimeDiagnostics {
 	result := adapter.EBPFRuntimeDiagnostics(diagnostics)
-	result.CounterSamples = append([]adapter.EBPFCounterSample(nil), diagnostics.CounterSamples...)
-	result.WaitingRoles = append([]string(nil), diagnostics.WaitingRoles...)
-	result.WaitingInterfaces = append([]string(nil), diagnostics.WaitingInterfaces...)
-	result.Attachments = append([]adapter.EBPFAttachmentDiagnostics(nil), diagnostics.Attachments...)
+	result.CounterSamples = slices.Clone(diagnostics.CounterSamples)
+	result.WaitingRoles = slices.Clone(diagnostics.WaitingRoles)
+	result.WaitingInterfaces = slices.Clone(diagnostics.WaitingInterfaces)
+	result.Attachments = slices.Clone(diagnostics.Attachments)
 	result.Selections = cloneBackendSelections(diagnostics.Selections)
 	for index := range result.Attachments {
 		result.Attachments[index].Selections = cloneBackendSelections(result.Attachments[index].Selections)
 	}
-	result.SelfBypass.FallbackAttempts = append([]adapter.EBPFSelfBypassFallbackAttempt(nil), diagnostics.SelfBypass.FallbackAttempts...)
+	result.SelfBypass.FallbackAttempts = slices.Clone(diagnostics.SelfBypass.FallbackAttempts)
 	result.Local.BypassRuleSet = cloneBypassRuleSetDiagnostics(diagnostics.Local.BypassRuleSet)
 	result.Shared.BypassRuleSet = cloneBypassRuleSetDiagnostics(diagnostics.Shared.BypassRuleSet)
+	result.UDP.Receive = slices.Clone(diagnostics.UDP.Receive)
+	result.SelfBypass.ReclaimLastAt = cloneValue(diagnostics.SelfBypass.ReclaimLastAt)
+	result.TC.LastHealthCheckAt = cloneValue(diagnostics.TC.LastHealthCheckAt)
+	result.TC.LastReconcileAt = cloneValue(diagnostics.TC.LastReconcileAt)
+	result.TC.Assignment.LastAt = cloneValue(diagnostics.TC.Assignment.LastAt)
+	result.TC.Assignment.PartialAt = cloneValue(diagnostics.TC.Assignment.PartialAt)
+	result.Recovery.CgroupReclaim = cloneValue(diagnostics.Recovery.CgroupReclaim)
+	result.Recovery.CgroupQueueOverflowAt = cloneValue(diagnostics.Recovery.CgroupQueueOverflowAt)
+	result.Recovery.LastErrorAt = cloneValue(diagnostics.Recovery.LastErrorAt)
+	result.Recovery.LastRecoveryAt = cloneValue(diagnostics.Recovery.LastRecoveryAt)
+	result.Recovery.NextRetryAt = cloneValue(diagnostics.Recovery.NextRetryAt)
 	return result
 }
 
 func cloneBackendSelections(states map[string]adapter.EBPFBackendSelection) map[string]adapter.EBPFBackendSelection {
-	result := make(map[string]adapter.EBPFBackendSelection, len(states))
+	result := maps.Clone(states)
 	for name, state := range states {
-		state.FallbackAttempts = append([]adapter.EBPFSelfBypassFallbackAttempt(nil), state.FallbackAttempts...)
+		state.FallbackAttempts = slices.Clone(state.FallbackAttempts)
 		result[name] = state
 	}
 	return result
 }
 
 func cloneBypassRuleSetDiagnostics(diagnostics adapter.EBPFBypassRuleSetDiagnostics) adapter.EBPFBypassRuleSetDiagnostics {
-	states := diagnostics.BackendState
-	diagnostics.BackendState = make(map[string]adapter.EBPFBypassRuleSetBackendState, len(states))
-	for name, state := range states {
-		diagnostics.BackendState[name] = state
-	}
+	diagnostics.BackendState = maps.Clone(diagnostics.BackendState)
 	return diagnostics
 }
 
@@ -74,7 +91,7 @@ func (i *Inbound) EBPFKernelRuntime(ctx context.Context) adapter.EBPFKernelRunti
 		return kernelRuntimeForAPI(now, commonEBPF.RuntimeState{MapOccupancy: commonEBPF.MapOccupancyReport{Status: "unknown", Error: err.Error()}})
 	}
 	if !i.kernelRuntimeAPIAt.IsZero() && now.Sub(i.kernelRuntimeAPIAt) < 5*time.Second {
-		return i.kernelRuntimeAPIValue
+		return cloneKernelRuntime(i.kernelRuntimeAPIValue)
 	}
 	// Snapshot handles while lifecycle ownership is stable, then enumerate only
 	// those IDs outside the lifecycle lock.
@@ -95,7 +112,7 @@ func (i *Inbound) EBPFKernelRuntime(ctx context.Context) adapter.EBPFKernelRunti
 	// A caller cancelling a scan must not poison the cache for other callers.
 	if ctx.Err() == nil {
 		i.kernelRuntimeAPIAt = time.Now()
-		i.kernelRuntimeAPIValue = diagnostics
+		i.kernelRuntimeAPIValue = cloneKernelRuntime(diagnostics)
 	}
 	return diagnostics
 }
@@ -159,7 +176,14 @@ func kernelRuntimeForAPI(observedAt time.Time, runtimeState commonEBPF.RuntimeSt
 	return diagnostics
 }
 
-// Diagnostics reports this inbound's current interception state. Safe to
-// call concurrently with normal operation; every field is read through the
-// same locks the running data plane itself uses, so this never blocks
-// longer than one of those already does elsewhere.
+func cloneKernelRuntime(d adapter.EBPFKernelRuntimeDiagnostics) adapter.EBPFKernelRuntimeDiagnostics {
+	d.Programs = slices.Clone(d.Programs)
+	for n, p := range d.Programs {
+		d.Programs[n].MapIDs = slices.Clone(p.MapIDs)
+	}
+	d.MapOccupancy.Maps = slices.Clone(d.MapOccupancy.Maps)
+	for n, m := range d.MapOccupancy.Maps {
+		d.MapOccupancy.Maps[n].EntryBreakdown = slices.Clone(m.EntryBreakdown)
+	}
+	return d
+}

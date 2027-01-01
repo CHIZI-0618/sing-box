@@ -14,8 +14,8 @@ import (
 )
 
 // inboundRuntimeSnapshot captures resource owners while the inbound lifecycle
-// lock is held. Diagnostics then observes a stable set of runtime pointers
-// without holding lifecycle locks while querying kernel-backed state.
+// lock is held. Ordinary diagnostics retain this lock until sampling ends.
+// Only the separate kernel inventory enumerates IDs outside the lock.
 type inboundRuntimeSnapshot struct {
 	selfBypass        *commonEBPF.SelfBypass
 	cgroupBackend     *commonEBPF.CgroupBackend
