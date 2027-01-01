@@ -307,27 +307,23 @@ func (s *linuxSearcher) buildSocketOwners(scanUID uint32) (map[uint32][]int, err
 		return nil, err
 	}
 	defer dir.Close()
-	names, err := dir.Readdirnames(-1)
-	if err != nil {
-		return nil, err
-	}
 	buffer := make([]byte, syscall.PathMax)
 	dirFD := int(dir.Fd())
 	owners := make(map[uint32][]int)
-	for _, name := range names {
+	err = visitProcEntries(dirFD, func(name string) bool {
 		pid, err := strconv.Atoi(name)
 		if err != nil {
-			continue
+			return true
 		}
 		var stat unix.Stat_t
 		if unix.Fstatat(dirFD, name, &stat, 0) != nil {
-			continue
+			return true
 		}
 		if scanUID != processScanAllUsers && stat.Uid != scanUID {
-			continue
+			return true
 		}
 		if !s.crossUserAccess && stat.Uid != s.euid {
-			continue
+			return true
 		}
 		_ = scanProcessSockets(pid, buffer, func(inode uint32) bool {
 			inodeOwners := owners[inode]
@@ -336,8 +332,40 @@ func (s *linuxSearcher) buildSocketOwners(scanUID uint32) (map[uint32][]int, err
 			}
 			return true
 		})
+		return true
+	})
+	if err != nil {
+		return nil, err
 	}
 	return owners, nil
+}
+
+// Stream procfs entries in bounded chunks. Candidate searches can
+// stop before parsing the rest of a large descriptor table.
+func visitProcEntries(fd int, visit func(string) bool) error {
+	var entries [4096]byte
+	var names [32]string
+	for {
+		n, err := unix.ReadDirent(fd, entries[:])
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil || n == 0 {
+			return err
+		}
+		for remaining := entries[:n]; len(remaining) > 0; {
+			consumed, _, batch := unix.ParseDirent(remaining, len(names), names[:0])
+			if consumed == 0 {
+				return unix.EIO
+			}
+			remaining = remaining[consumed:]
+			for _, name := range batch {
+				if !visit(name) {
+					return nil
+				}
+			}
+		}
+	}
 }
 
 // Keep the directory open so each readlinkat uses the same procfs entry.
@@ -348,21 +376,15 @@ func scanProcessSockets(pid int, buffer []byte, visit func(uint32) bool) error {
 		return err
 	}
 	defer dir.Close()
-	fds, err := dir.Readdirnames(-1)
-	if err != nil {
-		return err
-	}
 	dirFD := int(dir.Fd())
-	for _, fd := range fds {
+	return visitProcEntries(dirFD, func(fd string) bool {
 		n, err := unix.Readlinkat(dirFD, fd, buffer)
 		if err != nil {
-			continue
+			return true
 		}
-		if inode, ok := parseSocketInode(buffer[:n]); ok && !visit(inode) {
-			break
-		}
-	}
-	return nil
+		inode, ok := parseSocketInode(buffer[:n])
+		return !ok || visit(inode)
+	})
 }
 
 func readProcessExe(pid int) (string, error) {

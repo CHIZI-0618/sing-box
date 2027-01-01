@@ -59,3 +59,44 @@ func TestProcessSocketScan(t *testing.T) {
 		t.Fatal(paths)
 	}
 }
+
+func TestProcessSocketScanBatches(t *testing.T) {
+	// Span both the name batches and multiple getdents buffers.
+	first := openProcessSocket(t)
+	for range 192 {
+		openProcessSocket(t)
+	}
+	last := openProcessSocket(t)
+	s := linuxSearcher{euid: uint32(os.Geteuid()), candidates: map[uint32][]int{uint32(os.Geteuid()): {os.Getpid()}}}
+	if paths := s.searchCandidates(last, s.euid); len(paths) != 1 {
+		t.Fatal(paths)
+	}
+	if paths := s.searchCandidates(0, s.euid); len(paths) != 0 {
+		t.Fatal(paths)
+	}
+	owners, err := s.buildSocketOwners(s.euid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, inode := range []uint32{first, last} {
+		if pids := owners[inode]; len(pids) != 1 || pids[0] != os.Getpid() {
+			t.Fatalf("inode %d: %v", inode, pids)
+		}
+	}
+}
+
+func TestVisitProcEntriesStopsOnRequest(t *testing.T) {
+	if err := visitProcEntries(-1, func(string) bool { return true }); err != unix.EBADF {
+		t.Fatal(err)
+	}
+	dir, err := os.Open("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	visits := 0
+	err = visitProcEntries(int(dir.Fd()), func(string) bool { visits++; return false })
+	if err != nil || visits != 1 {
+		t.Fatal(visits, err)
+	}
+}
