@@ -153,6 +153,11 @@ func (i *Inbound) lookupProcessInfo(socketCookie uint64) *adapter.ConnectionOwne
 		i.logger.Trace("lookup eBPF socket process owner: ", err)
 		return nil
 	}
+	// Leave path resolution to the router when the kernel TGID is
+	// outside the local PID namespace.
+	if owner.ProcessID == 0 {
+		return nil
+	}
 	cacheKey := processInfoCacheKey{processID: owner.ProcessID, userID: owner.UserID}
 	processInfo, pathErr, resolved := i.processInfoCache.loadOrResolve(cacheKey, func() (*adapter.ConnectionOwner, error) {
 		return process.FindProcessInfoByPID(
