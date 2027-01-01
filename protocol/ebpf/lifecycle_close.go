@@ -3,7 +3,7 @@
 package ebpf
 
 import (
-	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
+	"github.com/sagernet/sing-box/internal/ebpfsocket"
 	E "github.com/sagernet/sing/common/exceptions"
 )
 
@@ -56,11 +56,7 @@ func (i *Inbound) closeResources() error {
 	routeErr := i.removeLocalRoutes()
 	selfBypassErr := error(nil)
 	if i.selfBypass != nil {
-		if clearer, loaded := i.networkManager.(interface {
-			ClearEBPFSelfBypass(*commonEBPF.SelfBypass)
-		}); loaded {
-			clearer.ClearEBPFSelfBypass(i.selfBypass)
-		}
+		ebpfsocket.Clear(i.networkManager, i.selfBypass)
 		selfBypassErr = i.selfBypass.Close()
 		if i.selfBypass.IsClosed() {
 			i.selfBypass = nil

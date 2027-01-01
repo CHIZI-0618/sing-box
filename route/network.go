@@ -35,6 +35,7 @@ import (
 var _ adapter.NetworkManager = (*NetworkManager)(nil)
 
 type NetworkManager struct {
+	ebpfSelfBypassState
 	ctx                     context.Context
 	logger                  logger.ContextLogger
 	router                  adapter.Router
@@ -47,7 +48,6 @@ type NetworkManager struct {
 	hostPort                common.TypedValue[tun.RoutedPort]
 	bridgeInterfaceAccess   sync.Mutex
 	bridgeInterfaces        []string
-	ebpfSelfBypass          ebpfSelfBypassState
 	networkMonitor          tun.NetworkUpdateMonitor
 	interfaceMonitor        tun.DefaultInterfaceMonitor
 	packageManager          tun.PackageManager

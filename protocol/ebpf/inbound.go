@@ -16,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/adapter/inbound"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/internal/ebpfcleanup"
+	"github.com/sagernet/sing-box/internal/ebpfsocket"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
@@ -280,12 +281,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	}
 	var selfBypass *commonEBPF.SelfBypass
 	if localEnabled {
-		provider, loaded := networkManager.(interface {
-			EBPFSelfBypass() *commonEBPF.SelfBypass
-		})
-		if loaded {
-			selfBypass = provider.EBPFSelfBypass()
-		}
+		selfBypass = ebpfsocket.TrackerFrom(networkManager)
 		if selfBypass == nil {
 			return nil, E.New("eBPF self-bypass sockets were not prepared")
 		}

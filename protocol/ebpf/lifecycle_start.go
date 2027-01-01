@@ -11,6 +11,7 @@ import (
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/internal/ebpfsocket"
 	"github.com/sagernet/sing-box/service/oomkiller"
 	E "github.com/sagernet/sing/common/exceptions"
 
@@ -487,13 +488,7 @@ func (i *Inbound) claimSelfBypass() error {
 	if i.selfBypass == nil {
 		return nil
 	}
-	claimer, loaded := i.networkManager.(interface {
-		ClaimEBPFSelfBypass(*commonEBPF.SelfBypass) bool
-	})
-	if !loaded {
-		return nil
-	}
-	if !claimer.ClaimEBPFSelfBypass(i.selfBypass) {
+	if !ebpfsocket.Claim(i.networkManager, i.selfBypass) {
 		return E.New("eBPF self-bypass was released before the inbound initialized")
 	}
 	return nil

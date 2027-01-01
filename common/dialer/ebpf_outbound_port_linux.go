@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/internal/ebpfsocket"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	N "github.com/sagernet/sing/common/network"
@@ -27,17 +28,12 @@ const (
 	ebpfOutboundPortRefresh  = time.Minute
 )
 
-func ebpfReservesOutboundPorts(networkManager adapter.NetworkManager) bool {
-	provider, loaded := networkManager.(interface{ EBPFLocalSocketAssign() bool })
-	return loaded && provider.EBPFLocalSocketAssign()
-}
-
 // appendEBPFOutboundPortReservation reserves a TCP source port before connect
 // only while local socket assignment is active. This prevents an intercepted
 // socket and its direct outbound connection from sharing the same tuple, while
 // avoiding repeated kernel scans through a nearly exhausted ephemeral range.
 func appendEBPFOutboundPortReservation(networkManager adapter.NetworkManager, controlFunc control.Func, reserve4, reserve6 bool) control.Func {
-	if !ebpfReservesOutboundPorts(networkManager) || !reserve4 && !reserve6 {
+	if !ebpfsocket.LocalSocketAssign(networkManager) || !reserve4 && !reserve6 {
 		return controlFunc
 	}
 	return control.Append(controlFunc, func(network, address string, conn syscall.RawConn) error {
@@ -47,7 +43,7 @@ func appendEBPFOutboundPortReservation(networkManager adapter.NetworkManager, co
 
 func ebpfOutboundPortCollided(networkManager adapter.NetworkManager, network string, err error) bool {
 	return N.NetworkName(network) == N.NetworkTCP && errors.Is(err, unix.EADDRNOTAVAIL) &&
-		ebpfReservesOutboundPorts(networkManager)
+		ebpfsocket.LocalSocketAssign(networkManager)
 }
 
 var ebpfOutboundPorts outboundPortSequence
