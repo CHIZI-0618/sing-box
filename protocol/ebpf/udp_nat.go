@@ -285,14 +285,11 @@ func (s *udpNATService) diagnostics() UDPNATDiagnostics {
 	limit := s.backlogLimit()
 	s.startAccess.Unlock()
 	return UDPNATDiagnostics{
-		ActiveSessions:    s.cache.Len(),
-		CreatedSessions:   s.createdSessions.Load(),
-		CapacityEvictions: metrics.Evictions,
-		QueueDrops:        s.queueDrops.Load(),
-		QueueDepth:        max(s.queueDepth.Load(), 0),
-		// QueueCapacity is retained for wire compatibility; queue admission is
-		// byte-based now, so it has no packet-count limit.
-		QueueCapacity:                  0,
+		ActiveSessions:                 s.cache.Len(),
+		CreatedSessions:                s.createdSessions.Load(),
+		CapacityEvictions:              metrics.Evictions,
+		QueueDrops:                     s.queueDrops.Load(),
+		QueueDepth:                     max(s.queueDepth.Load(), 0),
 		QueueBytes:                     max(s.queuedBytes.Load(), 0),
 		QueueByteCapacity:              limit,
 		WriteCalls:                     s.writeCalls.Load(),

@@ -9,10 +9,13 @@ import (
 )
 
 func (i *Inbound) logTCRuntime(network, defaultInterface, localInterface string, dataPlane tcRuntime, backend *commonEBPF.TCBackend) {
-	tcNetworkInfo := commonEBPF.TCNetworkInfo{}
+	var tc commonEBPF.TCDiagnostics
 	if dataPlane != nil {
-		tcNetworkInfo = dataPlane.TCDiagnostics().NetworkInfo
+		tc = dataPlane.TCDiagnostics()
+	} else if backend != nil {
+		tc = backend.SelectionSnapshot()
 	}
+	tcNetworkInfo := tc.NetworkInfo
 	tcFields := map[string]any{
 		"local_data_plane": func() string {
 			if !i.dataPlanes.localEnabled() {
@@ -73,19 +76,10 @@ func (i *Inbound) logTCRuntime(network, defaultInterface, localInterface string,
 		}
 	}
 	if backend != nil {
-		tcFields["tcp_listener_lookup"] = backend.TCPListenerLookupMode()
-		udpLookup := backend.UDPListenerLookupMode()
-		udpFallback := ""
-		if dataPlane != nil {
-			tcDiagnostics := dataPlane.TCDiagnostics()
-			if tcDiagnostics.UDPListenerLookupMode != "" {
-				udpLookup = tcDiagnostics.UDPListenerLookupMode
-			}
-			udpFallback = tcDiagnostics.UDPListenerLookupFallback
-		}
-		tcFields["udp_listener_lookup"] = udpLookup
-		if udpFallback != "" {
-			tcFields["udp_listener_lookup_fallback"] = udpFallback
+		tcFields["tcp_listener_lookup"] = tc.ListenerLookupMode
+		tcFields["udp_listener_lookup"] = tc.UDPListenerLookupMode
+		if tc.UDPListenerLookupFallback != "" {
+			tcFields["udp_listener_lookup_fallback"] = tc.UDPListenerLookupFallback
 		}
 	}
 	if tcNetworkInfo.Namespace != "" {

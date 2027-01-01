@@ -24,16 +24,6 @@ func (i *Inbound) sampleLocal(diagnostics *EBPFDiagnostics, runtime inboundRunti
 			diagnostics.SelfBypass.Cleanup = selfBypass.CleanupBackend
 			diagnostics.SelfBypass.Attachment = selfBypass.AttachmentBackend
 			diagnostics.SelfBypass.Reclaim = selfBypass.ReclaimBackend
-			diagnostics.SelfBypass.FallbackReason = selfBypass.FallbackReason
-			diagnostics.SelfBypass.FallbackAttempts = make([]adapter.EBPFSelfBypassFallbackAttempt, 0, len(selfBypass.FallbackAttempts))
-			for _, attempt := range selfBypass.FallbackAttempts {
-				diagnostics.SelfBypass.FallbackAttempts = append(diagnostics.SelfBypass.FallbackAttempts, adapter.EBPFSelfBypassFallbackAttempt{
-					Candidate: attempt.Candidate,
-					Stage:     attempt.Stage,
-					Reason:    attempt.Reason,
-					Detail:    attempt.Detail,
-				})
-			}
 			diagnostics.SelfBypass.ReclaimAttempts = selfBypass.ReclaimAttempts
 			diagnostics.SelfBypass.ReclaimedSockets = selfBypass.ReclaimedSockets
 			diagnostics.SelfBypass.ReclaimFailures = selfBypass.ReclaimFailures
@@ -387,7 +377,6 @@ func (i *Inbound) sampleBackendCounters(diagnostics *EBPFDiagnostics, runtime in
 			diagnostics.Counters.TCAssignmentUpdateFailures = stats.AssignmentUpdateFailures
 			diagnostics.Counters.TCReturnUpdateFailures = stats.ReturnUpdateFailures
 			diagnostics.Counters.TCReturnConflicts = stats.ReturnConflicts
-			diagnostics.Counters.TCReturnLookupFailures = stats.ReturnLookupFailures
 			diagnostics.Counters.TCReturnFlowMissing = stats.ReturnFlowMissing
 			diagnostics.Counters.TCReturnGenerationMismatch = stats.ReturnGenerationMismatch
 			diagnostics.Counters.TCReturnFragmentMissing = stats.ReturnFragmentMissing

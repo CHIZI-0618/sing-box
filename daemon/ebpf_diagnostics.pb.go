@@ -606,14 +606,14 @@ func (x *EBPFMapSemantics) GetCriticalPercent() uint32 {
 }
 
 type EBPFBackendSelection struct {
-	state            protoimpl.MessageState           `protogen:"open.v1"`
-	Requested        string                           `protobuf:"bytes,1,opt,name=requested,proto3" json:"requested,omitempty"`
-	Probed           string                           `protobuf:"bytes,2,opt,name=probed,proto3" json:"probed,omitempty"`
-	Verified         bool                             `protobuf:"varint,3,opt,name=verified,proto3" json:"verified,omitempty"`
-	Selected         string                           `protobuf:"bytes,4,opt,name=selected,proto3" json:"selected,omitempty"`
-	Stage            string                           `protobuf:"bytes,5,opt,name=stage,proto3" json:"stage,omitempty"`
-	FallbackReason   string                           `protobuf:"bytes,6,opt,name=fallbackReason,proto3" json:"fallbackReason,omitempty"`
-	FallbackAttempts []*EBPFSelfBypassFallbackAttempt `protobuf:"bytes,7,rep,name=fallbackAttempts,proto3" json:"fallbackAttempts,omitempty"`
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Requested        string                 `protobuf:"bytes,1,opt,name=requested,proto3" json:"requested,omitempty"`
+	Probed           string                 `protobuf:"bytes,2,opt,name=probed,proto3" json:"probed,omitempty"`
+	Verified         bool                   `protobuf:"varint,3,opt,name=verified,proto3" json:"verified,omitempty"`
+	Selected         string                 `protobuf:"bytes,4,opt,name=selected,proto3" json:"selected,omitempty"`
+	Stage            string                 `protobuf:"bytes,5,opt,name=stage,proto3" json:"stage,omitempty"`
+	FallbackReason   string                 `protobuf:"bytes,6,opt,name=fallbackReason,proto3" json:"fallbackReason,omitempty"`
+	FallbackAttempts []*EBPFFallbackAttempt `protobuf:"bytes,7,rep,name=fallbackAttempts,proto3" json:"fallbackAttempts,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -690,7 +690,7 @@ func (x *EBPFBackendSelection) GetFallbackReason() string {
 	return ""
 }
 
-func (x *EBPFBackendSelection) GetFallbackAttempts() []*EBPFSelfBypassFallbackAttempt {
+func (x *EBPFBackendSelection) GetFallbackAttempts() []*EBPFFallbackAttempt {
 	if x != nil {
 		return x.FallbackAttempts
 	}
@@ -749,7 +749,7 @@ func (x *EBPFMapEntryCount) GetEntries() uint32 {
 	return 0
 }
 
-type EBPFSelfBypassFallbackAttempt struct {
+type EBPFFallbackAttempt struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Candidate     string                 `protobuf:"bytes,1,opt,name=candidate,proto3" json:"candidate,omitempty"`
 	Stage         string                 `protobuf:"bytes,2,opt,name=stage,proto3" json:"stage,omitempty"`
@@ -759,20 +759,20 @@ type EBPFSelfBypassFallbackAttempt struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *EBPFSelfBypassFallbackAttempt) Reset() {
-	*x = EBPFSelfBypassFallbackAttempt{}
+func (x *EBPFFallbackAttempt) Reset() {
+	*x = EBPFFallbackAttempt{}
 	mi := &file_daemon_ebpf_diagnostics_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *EBPFSelfBypassFallbackAttempt) String() string {
+func (x *EBPFFallbackAttempt) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*EBPFSelfBypassFallbackAttempt) ProtoMessage() {}
+func (*EBPFFallbackAttempt) ProtoMessage() {}
 
-func (x *EBPFSelfBypassFallbackAttempt) ProtoReflect() protoreflect.Message {
+func (x *EBPFFallbackAttempt) ProtoReflect() protoreflect.Message {
 	mi := &file_daemon_ebpf_diagnostics_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -784,33 +784,33 @@ func (x *EBPFSelfBypassFallbackAttempt) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use EBPFSelfBypassFallbackAttempt.ProtoReflect.Descriptor instead.
-func (*EBPFSelfBypassFallbackAttempt) Descriptor() ([]byte, []int) {
+// Deprecated: Use EBPFFallbackAttempt.ProtoReflect.Descriptor instead.
+func (*EBPFFallbackAttempt) Descriptor() ([]byte, []int) {
 	return file_daemon_ebpf_diagnostics_proto_rawDescGZIP(), []int{9}
 }
 
-func (x *EBPFSelfBypassFallbackAttempt) GetCandidate() string {
+func (x *EBPFFallbackAttempt) GetCandidate() string {
 	if x != nil {
 		return x.Candidate
 	}
 	return ""
 }
 
-func (x *EBPFSelfBypassFallbackAttempt) GetStage() string {
+func (x *EBPFFallbackAttempt) GetStage() string {
 	if x != nil {
 		return x.Stage
 	}
 	return ""
 }
 
-func (x *EBPFSelfBypassFallbackAttempt) GetReason() string {
+func (x *EBPFFallbackAttempt) GetReason() string {
 	if x != nil {
 		return x.Reason
 	}
 	return ""
 }
 
-func (x *EBPFSelfBypassFallbackAttempt) GetDetail() string {
+func (x *EBPFFallbackAttempt) GetDetail() string {
 	if x != nil {
 		return x.Detail
 	}
@@ -1074,21 +1074,19 @@ func (x *EBPFPathDiagnostics) GetBypassRuleSet() *EBPFBypassRuleSetDiagnostics {
 }
 
 type EBPFSelfBypassDiagnostics struct {
-	state            protoimpl.MessageState           `protogen:"open.v1"`
-	Decision         string                           `protobuf:"bytes,1,opt,name=decision,proto3" json:"decision,omitempty"`
-	Producer         string                           `protobuf:"bytes,2,opt,name=producer,proto3" json:"producer,omitempty"`
-	Visibility       string                           `protobuf:"bytes,3,opt,name=visibility,proto3" json:"visibility,omitempty"`
-	Cleanup          string                           `protobuf:"bytes,4,opt,name=cleanup,proto3" json:"cleanup,omitempty"`
-	Reclaim          string                           `protobuf:"bytes,5,opt,name=reclaim,proto3" json:"reclaim,omitempty"`
-	Attachment       string                           `protobuf:"bytes,6,opt,name=attachment,proto3" json:"attachment,omitempty"`
-	FallbackReason   string                           `protobuf:"bytes,7,opt,name=fallbackReason,proto3" json:"fallbackReason,omitempty"`
-	ReclaimAttempts  uint64                           `protobuf:"varint,8,opt,name=reclaimAttempts,proto3" json:"reclaimAttempts,omitempty"`
-	ReclaimedSockets uint64                           `protobuf:"varint,9,opt,name=reclaimedSockets,proto3" json:"reclaimedSockets,omitempty"`
-	ReclaimFailures  uint64                           `protobuf:"varint,10,opt,name=reclaimFailures,proto3" json:"reclaimFailures,omitempty"`
-	ReclaimLastAt    *int64                           `protobuf:"varint,11,opt,name=reclaimLastAt,proto3,oneof" json:"reclaimLastAt,omitempty"`
-	StorageFailures  uint64                           `protobuf:"varint,12,opt,name=storageFailures,proto3" json:"storageFailures,omitempty"`
-	CookieFallbacks  uint64                           `protobuf:"varint,13,opt,name=cookieFallbacks,proto3" json:"cookieFallbacks,omitempty"`
-	FallbackAttempts []*EBPFSelfBypassFallbackAttempt `protobuf:"bytes,14,rep,name=fallbackAttempts,proto3" json:"fallbackAttempts,omitempty"`
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Decision         string                 `protobuf:"bytes,1,opt,name=decision,proto3" json:"decision,omitempty"`
+	Producer         string                 `protobuf:"bytes,2,opt,name=producer,proto3" json:"producer,omitempty"`
+	Visibility       string                 `protobuf:"bytes,3,opt,name=visibility,proto3" json:"visibility,omitempty"`
+	Cleanup          string                 `protobuf:"bytes,4,opt,name=cleanup,proto3" json:"cleanup,omitempty"`
+	Reclaim          string                 `protobuf:"bytes,5,opt,name=reclaim,proto3" json:"reclaim,omitempty"`
+	Attachment       string                 `protobuf:"bytes,6,opt,name=attachment,proto3" json:"attachment,omitempty"`
+	ReclaimAttempts  uint64                 `protobuf:"varint,8,opt,name=reclaimAttempts,proto3" json:"reclaimAttempts,omitempty"`
+	ReclaimedSockets uint64                 `protobuf:"varint,9,opt,name=reclaimedSockets,proto3" json:"reclaimedSockets,omitempty"`
+	ReclaimFailures  uint64                 `protobuf:"varint,10,opt,name=reclaimFailures,proto3" json:"reclaimFailures,omitempty"`
+	ReclaimLastAt    *int64                 `protobuf:"varint,11,opt,name=reclaimLastAt,proto3,oneof" json:"reclaimLastAt,omitempty"`
+	StorageFailures  uint64                 `protobuf:"varint,12,opt,name=storageFailures,proto3" json:"storageFailures,omitempty"`
+	CookieFallbacks  uint64                 `protobuf:"varint,13,opt,name=cookieFallbacks,proto3" json:"cookieFallbacks,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -1165,13 +1163,6 @@ func (x *EBPFSelfBypassDiagnostics) GetAttachment() string {
 	return ""
 }
 
-func (x *EBPFSelfBypassDiagnostics) GetFallbackReason() string {
-	if x != nil {
-		return x.FallbackReason
-	}
-	return ""
-}
-
 func (x *EBPFSelfBypassDiagnostics) GetReclaimAttempts() uint64 {
 	if x != nil {
 		return x.ReclaimAttempts
@@ -1212,13 +1203,6 @@ func (x *EBPFSelfBypassDiagnostics) GetCookieFallbacks() uint64 {
 		return x.CookieFallbacks
 	}
 	return 0
-}
-
-func (x *EBPFSelfBypassDiagnostics) GetFallbackAttempts() []*EBPFSelfBypassFallbackAttempt {
-	if x != nil {
-		return x.FallbackAttempts
-	}
-	return nil
 }
 
 type EBPFTCStatus struct {
@@ -2674,7 +2658,6 @@ type EBPFCounters struct {
 	FakeIPICMPRewriteFailureDrops uint64                 `protobuf:"varint,19,opt,name=fakeIPICMPRewriteFailureDrops,proto3" json:"fakeIPICMPRewriteFailureDrops,omitempty"`
 	TcReturnUpdateFailures        uint64                 `protobuf:"varint,20,opt,name=tcReturnUpdateFailures,proto3" json:"tcReturnUpdateFailures,omitempty"`
 	TcReturnConflicts             uint64                 `protobuf:"varint,21,opt,name=tcReturnConflicts,proto3" json:"tcReturnConflicts,omitempty"`
-	TcReturnLookupFailures        uint64                 `protobuf:"varint,22,opt,name=tcReturnLookupFailures,proto3" json:"tcReturnLookupFailures,omitempty"`
 	TcReturnFlowMissing           uint64                 `protobuf:"varint,23,opt,name=tcReturnFlowMissing,proto3" json:"tcReturnFlowMissing,omitempty"`
 	TcReturnGenerationMismatch    uint64                 `protobuf:"varint,24,opt,name=tcReturnGenerationMismatch,proto3" json:"tcReturnGenerationMismatch,omitempty"`
 	TcReturnFragmentMissing       uint64                 `protobuf:"varint,25,opt,name=tcReturnFragmentMissing,proto3" json:"tcReturnFragmentMissing,omitempty"`
@@ -2850,13 +2833,6 @@ func (x *EBPFCounters) GetTcReturnConflicts() uint64 {
 	return 0
 }
 
-func (x *EBPFCounters) GetTcReturnLookupFailures() uint64 {
-	if x != nil {
-		return x.TcReturnLookupFailures
-	}
-	return 0
-}
-
 func (x *EBPFCounters) GetTcReturnFlowMissing() uint64 {
 	if x != nil {
 		return x.TcReturnFlowMissing
@@ -2931,7 +2907,6 @@ type EBPFUDPNATDiagnostics struct {
 	SendBusyDrops                  uint64                 `protobuf:"varint,15,opt,name=sendBusyDrops,proto3" json:"sendBusyDrops,omitempty"`
 	SendTooLargeDrops              uint64                 `protobuf:"varint,16,opt,name=sendTooLargeDrops,proto3" json:"sendTooLargeDrops,omitempty"`
 	QueueDepth                     int64                  `protobuf:"varint,17,opt,name=queueDepth,proto3" json:"queueDepth,omitempty"`
-	QueueCapacity                  int64                  `protobuf:"varint,18,opt,name=queueCapacity,proto3" json:"queueCapacity,omitempty"`
 	WriteCalls                     uint64                 `protobuf:"varint,19,opt,name=writeCalls,proto3" json:"writeCalls,omitempty"`
 	WriteBatches                   uint64                 `protobuf:"varint,20,opt,name=writeBatches,proto3" json:"writeBatches,omitempty"`
 	WritePackets                   uint64                 `protobuf:"varint,21,opt,name=writePackets,proto3" json:"writePackets,omitempty"`
@@ -3080,13 +3055,6 @@ func (x *EBPFUDPNATDiagnostics) GetSendTooLargeDrops() uint64 {
 func (x *EBPFUDPNATDiagnostics) GetQueueDepth() int64 {
 	if x != nil {
 		return x.QueueDepth
-	}
-	return 0
-}
-
-func (x *EBPFUDPNATDiagnostics) GetQueueCapacity() int64 {
-	if x != nil {
-		return x.QueueCapacity
 	}
 	return 0
 }
@@ -3417,19 +3385,19 @@ const file_daemon_ebpf_diagnostics_proto_rawDesc = "" +
 	"observable\x12 \n" +
 	"\vobservation\x18\x04 \x01(\tR\vobservation\x12&\n" +
 	"\x0ewarningPercent\x18\x05 \x01(\rR\x0ewarningPercent\x12(\n" +
-	"\x0fcriticalPercent\x18\x06 \x01(\rR\x0fcriticalPercent\"\x95\x02\n" +
+	"\x0fcriticalPercent\x18\x06 \x01(\rR\x0fcriticalPercent\"\x8b\x02\n" +
 	"\x14EBPFBackendSelection\x12\x1c\n" +
 	"\trequested\x18\x01 \x01(\tR\trequested\x12\x16\n" +
 	"\x06probed\x18\x02 \x01(\tR\x06probed\x12\x1a\n" +
 	"\bverified\x18\x03 \x01(\bR\bverified\x12\x1a\n" +
 	"\bselected\x18\x04 \x01(\tR\bselected\x12\x14\n" +
 	"\x05stage\x18\x05 \x01(\tR\x05stage\x12&\n" +
-	"\x0efallbackReason\x18\x06 \x01(\tR\x0efallbackReason\x12Q\n" +
-	"\x10fallbackAttempts\x18\a \x03(\v2%.daemon.EBPFSelfBypassFallbackAttemptR\x10fallbackAttempts\"A\n" +
+	"\x0efallbackReason\x18\x06 \x01(\tR\x0efallbackReason\x12G\n" +
+	"\x10fallbackAttempts\x18\a \x03(\v2\x1b.daemon.EBPFFallbackAttemptR\x10fallbackAttempts\"A\n" +
 	"\x11EBPFMapEntryCount\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x18\n" +
-	"\aentries\x18\x02 \x01(\rR\aentries\"\x83\x01\n" +
-	"\x1dEBPFSelfBypassFallbackAttempt\x12\x1c\n" +
+	"\aentries\x18\x02 \x01(\rR\aentries\"y\n" +
+	"\x13EBPFFallbackAttempt\x12\x1c\n" +
 	"\tcandidate\x18\x01 \x01(\tR\tcandidate\x12\x14\n" +
 	"\x05stage\x18\x02 \x01(\tR\x05stage\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x16\n" +
@@ -3470,7 +3438,7 @@ const file_daemon_ebpf_diagnostics_proto_rawDesc = "" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x1c\n" +
 	"\tdataPlane\x18\x02 \x01(\tR\tdataPlane\x12*\n" +
 	"\x10cgroupAttachMode\x18\x03 \x01(\tR\x10cgroupAttachMode\x12J\n" +
-	"\rbypassRuleSet\x18\x04 \x01(\v2$.daemon.EBPFBypassRuleSetDiagnosticsR\rbypassRuleSet\"\xd3\x04\n" +
+	"\rbypassRuleSet\x18\x04 \x01(\v2$.daemon.EBPFBypassRuleSetDiagnosticsR\rbypassRuleSet\"\x86\x04\n" +
 	"\x19EBPFSelfBypassDiagnostics\x12\x1a\n" +
 	"\bdecision\x18\x01 \x01(\tR\bdecision\x12\x1a\n" +
 	"\bproducer\x18\x02 \x01(\tR\bproducer\x12\x1e\n" +
@@ -3481,17 +3449,15 @@ const file_daemon_ebpf_diagnostics_proto_rawDesc = "" +
 	"\areclaim\x18\x05 \x01(\tR\areclaim\x12\x1e\n" +
 	"\n" +
 	"attachment\x18\x06 \x01(\tR\n" +
-	"attachment\x12&\n" +
-	"\x0efallbackReason\x18\a \x01(\tR\x0efallbackReason\x12(\n" +
+	"attachment\x12(\n" +
 	"\x0freclaimAttempts\x18\b \x01(\x04R\x0freclaimAttempts\x12*\n" +
 	"\x10reclaimedSockets\x18\t \x01(\x04R\x10reclaimedSockets\x12(\n" +
 	"\x0freclaimFailures\x18\n" +
 	" \x01(\x04R\x0freclaimFailures\x12)\n" +
 	"\rreclaimLastAt\x18\v \x01(\x03H\x00R\rreclaimLastAt\x88\x01\x01\x12(\n" +
 	"\x0fstorageFailures\x18\f \x01(\x04R\x0fstorageFailures\x12(\n" +
-	"\x0fcookieFallbacks\x18\r \x01(\x04R\x0fcookieFallbacks\x12Q\n" +
-	"\x10fallbackAttempts\x18\x0e \x03(\v2%.daemon.EBPFSelfBypassFallbackAttemptR\x10fallbackAttemptsB\x10\n" +
-	"\x0e_reclaimLastAt\"\xb4\b\n" +
+	"\x0fcookieFallbacks\x18\r \x01(\x04R\x0fcookieFallbacksB\x10\n" +
+	"\x0e_reclaimLastAtJ\x04\b\a\x10\bJ\x04\b\x0e\x10\x0fR\x0efallbackReasonR\x10fallbackAttempts\"\xb4\b\n" +
 	"\fEBPFTCStatus\x12 \n" +
 	"\vbackendMode\x18\x01 \x01(\tR\vbackendMode\x12.\n" +
 	"\x12listenerLookupMode\x18\x02 \x01(\tR\x12listenerLookupMode\x12&\n" +
@@ -3670,7 +3636,7 @@ const file_daemon_ebpf_diagnostics_proto_rawDesc = "" +
 	"\x05count\x18\x01 \x01(\x03R\x05count\x12\x12\n" +
 	"\x04peak\x18\x02 \x01(\x03R\x04peak\x12\x18\n" +
 	"\aevicted\x18\x03 \x01(\x03R\aevicted\x12*\n" +
-	"\x10capacityRejected\x18\x04 \x01(\x03R\x10capacityRejected\"\xb8\f\n" +
+	"\x10capacityRejected\x18\x04 \x01(\x03R\x10capacityRejected\"\x9e\f\n" +
 	"\fEBPFCounters\x12:\n" +
 	"\x18assignmentLookupFailures\x18\x01 \x01(\x04R\x18assignmentLookupFailures\x126\n" +
 	"\x16tcSocketLookupFailures\x18\x02 \x01(\x04R\x16tcSocketLookupFailures\x12.\n" +
@@ -3690,8 +3656,7 @@ const file_daemon_ebpf_diagnostics_proto_rawDesc = "" +
 	"\x15fakeIPICMPPassThrough\x18\x12 \x01(\x04R\x15fakeIPICMPPassThrough\x12D\n" +
 	"\x1dfakeIPICMPRewriteFailureDrops\x18\x13 \x01(\x04R\x1dfakeIPICMPRewriteFailureDrops\x126\n" +
 	"\x16tcReturnUpdateFailures\x18\x14 \x01(\x04R\x16tcReturnUpdateFailures\x12,\n" +
-	"\x11tcReturnConflicts\x18\x15 \x01(\x04R\x11tcReturnConflicts\x126\n" +
-	"\x16tcReturnLookupFailures\x18\x16 \x01(\x04R\x16tcReturnLookupFailures\x120\n" +
+	"\x11tcReturnConflicts\x18\x15 \x01(\x04R\x11tcReturnConflicts\x120\n" +
 	"\x13tcReturnFlowMissing\x18\x17 \x01(\x04R\x13tcReturnFlowMissing\x12>\n" +
 	"\x1atcReturnGenerationMismatch\x18\x18 \x01(\x04R\x1atcReturnGenerationMismatch\x128\n" +
 	"\x17tcReturnFragmentMissing\x18\x19 \x01(\x04R\x17tcReturnFragmentMissing\x128\n" +
@@ -3701,7 +3666,7 @@ const file_daemon_ebpf_diagnostics_proto_rawDesc = "" +
 	"\x17assignmentLookupMissing\x18\x1d \x01(\x04R\x17assignmentLookupMissing\x124\n" +
 	"\x15assignmentLookupStale\x18\x1e \x01(\x04R\x15assignmentLookupStaleJ\x04\b\t\x10\n" +
 	"J\x04\b\n" +
-	"\x10\v\"\xf7\b\n" +
+	"\x10\vJ\x04\b\x16\x10\x17R\x16tcReturnLookupFailures\"\xe6\b\n" +
 	"\x15EBPFUDPNATDiagnostics\x12&\n" +
 	"\x0eactiveSessions\x18\x01 \x01(\x03R\x0eactiveSessions\x12(\n" +
 	"\x0fcreatedSessions\x18\x02 \x01(\x04R\x0fcreatedSessions\x12,\n" +
@@ -3723,8 +3688,7 @@ const file_daemon_ebpf_diagnostics_proto_rawDesc = "" +
 	"\x11sendTooLargeDrops\x18\x10 \x01(\x04R\x11sendTooLargeDrops\x12\x1e\n" +
 	"\n" +
 	"queueDepth\x18\x11 \x01(\x03R\n" +
-	"queueDepth\x12$\n" +
-	"\rqueueCapacity\x18\x12 \x01(\x03R\rqueueCapacity\x12\x1e\n" +
+	"queueDepth\x12\x1e\n" +
 	"\n" +
 	"writeCalls\x18\x13 \x01(\x04R\n" +
 	"writeCalls\x12\"\n" +
@@ -3734,7 +3698,7 @@ const file_daemon_ebpf_diagnostics_proto_rawDesc = "" +
 	"queueBytes\x18\x16 \x01(\x03R\n" +
 	"queueBytes\x12,\n" +
 	"\x11queueByteCapacity\x18\x17 \x01(\x03R\x11queueByteCapacity\x12.\n" +
-	"\x12replyRejectedDrops\x18\x18 \x01(\x04R\x12replyRejectedDropsJ\x04\b\b\x10\tR\x18releaseNotificationDrops\"\xda\x01\n" +
+	"\x12replyRejectedDrops\x18\x18 \x01(\x04R\x12replyRejectedDropsJ\x04\b\b\x10\tJ\x04\b\x12\x10\x13R\x18releaseNotificationDropsR\rqueueCapacity\"\xda\x01\n" +
 	"\x1aEBPFPolicyEpochDiagnostics\x12&\n" +
 	"\x0elocalConfirmed\x18\x01 \x01(\x04R\x0elocalConfirmed\x12$\n" +
 	"\rlocalExpected\x18\x02 \x01(\x04R\rlocalExpected\x12(\n" +
@@ -3788,7 +3752,7 @@ var (
 		(*EBPFMapSemantics)(nil),              // 6: daemon.EBPFMapSemantics
 		(*EBPFBackendSelection)(nil),          // 7: daemon.EBPFBackendSelection
 		(*EBPFMapEntryCount)(nil),             // 8: daemon.EBPFMapEntryCount
-		(*EBPFSelfBypassFallbackAttempt)(nil), // 9: daemon.EBPFSelfBypassFallbackAttempt
+		(*EBPFFallbackAttempt)(nil),           // 9: daemon.EBPFFallbackAttempt
 		(*EBPFInboundDiagnostics)(nil),        // 10: daemon.EBPFInboundDiagnostics
 		(*EBPFPathDiagnostics)(nil),           // 11: daemon.EBPFPathDiagnostics
 		(*EBPFSelfBypassDiagnostics)(nil),     // 12: daemon.EBPFSelfBypassDiagnostics
@@ -3821,7 +3785,7 @@ var file_daemon_ebpf_diagnostics_proto_depIdxs = []int32{
 	5,  // 4: daemon.EBPFMapOccupancyDiagnostics.maps:type_name -> daemon.EBPFMapDiagnostics
 	8,  // 5: daemon.EBPFMapDiagnostics.entryBreakdown:type_name -> daemon.EBPFMapEntryCount
 	6,  // 6: daemon.EBPFMapDiagnostics.metadata:type_name -> daemon.EBPFMapSemantics
-	9,  // 7: daemon.EBPFBackendSelection.fallbackAttempts:type_name -> daemon.EBPFSelfBypassFallbackAttempt
+	9,  // 7: daemon.EBPFBackendSelection.fallbackAttempts:type_name -> daemon.EBPFFallbackAttempt
 	11, // 8: daemon.EBPFInboundDiagnostics.local:type_name -> daemon.EBPFPathDiagnostics
 	11, // 9: daemon.EBPFInboundDiagnostics.shared:type_name -> daemon.EBPFPathDiagnostics
 	12, // 10: daemon.EBPFInboundDiagnostics.selfBypass:type_name -> daemon.EBPFSelfBypassDiagnostics
@@ -3835,24 +3799,23 @@ var file_daemon_ebpf_diagnostics_proto_depIdxs = []int32{
 	20, // 18: daemon.EBPFInboundDiagnostics.counterSamples:type_name -> daemon.EBPFCounterSample
 	2,  // 19: daemon.EBPFInboundDiagnostics.kernelRuntime:type_name -> daemon.EBPFKernelRuntimeDiagnostics
 	23, // 20: daemon.EBPFPathDiagnostics.bypassRuleSet:type_name -> daemon.EBPFBypassRuleSetDiagnostics
-	9,  // 21: daemon.EBPFSelfBypassDiagnostics.fallbackAttempts:type_name -> daemon.EBPFSelfBypassFallbackAttempt
-	14, // 22: daemon.EBPFTCStatus.assignment:type_name -> daemon.EBPFTCAssignmentStatus
-	15, // 23: daemon.EBPFTCStatus.returns:type_name -> daemon.EBPFTCReturnStatus
-	26, // 24: daemon.EBPFUDPStatus.nat:type_name -> daemon.EBPFUDPNATDiagnostics
-	24, // 25: daemon.EBPFUDPStatus.replySockets:type_name -> daemon.EBPFUDPReplySocketDiagnostics
-	28, // 26: daemon.EBPFUDPStatus.receive:type_name -> daemon.EBPFUDPReceiveDiagnostics
-	18, // 27: daemon.EBPFRecoveryStatus.cgroupReclaim:type_name -> daemon.EBPFCgroupReclaimDiagnostics
-	27, // 28: daemon.EBPFPolicyStatus.epoch:type_name -> daemon.EBPFPolicyEpochDiagnostics
-	30, // 29: daemon.EBPFAttachmentDiagnostics.selections:type_name -> daemon.EBPFAttachmentDiagnostics.SelectionsEntry
-	31, // 30: daemon.EBPFBypassRuleSetDiagnostics.backendState:type_name -> daemon.EBPFBypassRuleSetDiagnostics.BackendStateEntry
-	7,  // 31: daemon.EBPFInboundDiagnostics.SelectionsEntry.value:type_name -> daemon.EBPFBackendSelection
-	7,  // 32: daemon.EBPFAttachmentDiagnostics.SelectionsEntry.value:type_name -> daemon.EBPFBackendSelection
-	22, // 33: daemon.EBPFBypassRuleSetDiagnostics.BackendStateEntry.value:type_name -> daemon.EBPFBypassRuleSetBackendState
-	34, // [34:34] is the sub-list for method output_type
-	34, // [34:34] is the sub-list for method input_type
-	34, // [34:34] is the sub-list for extension type_name
-	34, // [34:34] is the sub-list for extension extendee
-	0,  // [0:34] is the sub-list for field type_name
+	14, // 21: daemon.EBPFTCStatus.assignment:type_name -> daemon.EBPFTCAssignmentStatus
+	15, // 22: daemon.EBPFTCStatus.returns:type_name -> daemon.EBPFTCReturnStatus
+	26, // 23: daemon.EBPFUDPStatus.nat:type_name -> daemon.EBPFUDPNATDiagnostics
+	24, // 24: daemon.EBPFUDPStatus.replySockets:type_name -> daemon.EBPFUDPReplySocketDiagnostics
+	28, // 25: daemon.EBPFUDPStatus.receive:type_name -> daemon.EBPFUDPReceiveDiagnostics
+	18, // 26: daemon.EBPFRecoveryStatus.cgroupReclaim:type_name -> daemon.EBPFCgroupReclaimDiagnostics
+	27, // 27: daemon.EBPFPolicyStatus.epoch:type_name -> daemon.EBPFPolicyEpochDiagnostics
+	30, // 28: daemon.EBPFAttachmentDiagnostics.selections:type_name -> daemon.EBPFAttachmentDiagnostics.SelectionsEntry
+	31, // 29: daemon.EBPFBypassRuleSetDiagnostics.backendState:type_name -> daemon.EBPFBypassRuleSetDiagnostics.BackendStateEntry
+	7,  // 30: daemon.EBPFInboundDiagnostics.SelectionsEntry.value:type_name -> daemon.EBPFBackendSelection
+	7,  // 31: daemon.EBPFAttachmentDiagnostics.SelectionsEntry.value:type_name -> daemon.EBPFBackendSelection
+	22, // 32: daemon.EBPFBypassRuleSetDiagnostics.BackendStateEntry.value:type_name -> daemon.EBPFBypassRuleSetBackendState
+	33, // [33:33] is the sub-list for method output_type
+	33, // [33:33] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_daemon_ebpf_diagnostics_proto_init() }

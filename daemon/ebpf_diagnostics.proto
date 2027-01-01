@@ -74,7 +74,7 @@ message EBPFBackendSelection {
   string selected = 4;
   string stage = 5;
   string fallbackReason = 6;
-  repeated EBPFSelfBypassFallbackAttempt fallbackAttempts = 7;
+  repeated EBPFFallbackAttempt fallbackAttempts = 7;
 }
 
 message EBPFMapEntryCount {
@@ -82,7 +82,7 @@ message EBPFMapEntryCount {
   uint32 entries = 2;
 }
 
-message EBPFSelfBypassFallbackAttempt {
+message EBPFFallbackAttempt {
   string candidate = 1;
   string stage = 2;
   string reason = 3;
@@ -126,14 +126,14 @@ message EBPFSelfBypassDiagnostics {
   string cleanup = 4;
   string reclaim = 5;
   string attachment = 6;
-  string fallbackReason = 7;
+  reserved 7, 14;
+  reserved "fallbackReason", "fallbackAttempts";
   uint64 reclaimAttempts = 8;
   uint64 reclaimedSockets = 9;
   uint64 reclaimFailures = 10;
   optional int64 reclaimLastAt = 11;
   uint64 storageFailures = 12;
   uint64 cookieFallbacks = 13;
-  repeated EBPFSelfBypassFallbackAttempt fallbackAttempts = 14;
 }
 
 message EBPFTCStatus {
@@ -318,7 +318,8 @@ message EBPFCounters {
   uint64 fakeIPICMPRewriteFailureDrops = 19;
   uint64 tcReturnUpdateFailures = 20;
   uint64 tcReturnConflicts = 21;
-  uint64 tcReturnLookupFailures = 22;
+  reserved 22;
+  reserved "tcReturnLookupFailures";
   uint64 tcReturnFlowMissing = 23;
   uint64 tcReturnGenerationMismatch = 24;
   uint64 tcReturnFragmentMissing = 25;
@@ -348,7 +349,8 @@ message EBPFUDPNATDiagnostics {
   uint64 sendBusyDrops = 15;
   uint64 sendTooLargeDrops = 16;
   int64 queueDepth = 17;
-  int64 queueCapacity = 18;
+  reserved 18;
+  reserved "queueCapacity";
   uint64 writeCalls = 19;
   uint64 writeBatches = 20;
   uint64 writePackets = 21;

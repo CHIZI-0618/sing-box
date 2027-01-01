@@ -101,9 +101,9 @@ func appendAttachmentDiagnostics(target []EBPFAttachmentDiagnostics, attachments
 
 func appendBackendSelections(target map[string]adapter.EBPFBackendSelection, prefix string, states commonEBPF.BackendSelections) {
 	for name, state := range states {
-		attempts := make([]adapter.EBPFSelfBypassFallbackAttempt, len(state.FallbackAttempts))
+		attempts := make([]adapter.EBPFFallbackAttempt, len(state.FallbackAttempts))
 		for n, attempt := range state.FallbackAttempts {
-			attempts[n] = adapter.EBPFSelfBypassFallbackAttempt(attempt)
+			attempts[n] = adapter.EBPFFallbackAttempt(attempt)
 		}
 		target[prefix+name] = adapter.EBPFBackendSelection{
 			Requested: state.Requested, Probed: state.Probed, Verified: state.Verified,

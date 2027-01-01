@@ -119,11 +119,11 @@ func (d EBPFDiagnostics) WriteText(w io.Writer) error {
 		d.UDP.ReplySockets.Count, d.UDP.ReplySockets.Peak, d.UDP.ReplySockets.Evicted, d.UDP.ReplySockets.CapacityRejected,
 	))
 	lines = append(lines, fmt.Sprintf(
-		"Counters: assignment_lookup_failures=%d tc_socket_lookup_failures=%d tc_sk_assign_failures=%d tc_assignment_update_failures=%d tc_return_update_failures=%d tc_return_conflicts=%d tc_return_lookup_failures=%d tc_local_fragment_passes=%d tc_shared_fragment_passes=%d token_reservation_failures=%d rewrite_failures=%d "+
+		"Counters: assignment_lookup_failures=%d tc_socket_lookup_failures=%d tc_sk_assign_failures=%d tc_assignment_update_failures=%d tc_return_update_failures=%d tc_return_conflicts=%d tc_return_flow_missing=%d tc_return_generation_mismatch=%d tc_return_fragment_missing=%d tc_return_fragment_expired=%d tc_local_fragment_passes=%d tc_shared_fragment_passes=%d token_reservation_failures=%d rewrite_failures=%d "+
 			"shared_ingress_fragment_passes=%d shared_egress_fragment_passes=%d "+
 			"shared_reconcile_failures=%d recovery_attempts=%d recovery_successes=%d recovery_failures=%d",
 		d.Counters.AssignmentLookupFailures, d.Counters.TCSocketLookupFailures, d.Counters.TCSKAssignFailures, d.Counters.TCAssignmentUpdateFailures,
-		d.Counters.TCReturnUpdateFailures, d.Counters.TCReturnConflicts, d.Counters.TCReturnLookupFailures,
+		d.Counters.TCReturnUpdateFailures, d.Counters.TCReturnConflicts, d.Counters.TCReturnFlowMissing, d.Counters.TCReturnGenerationMismatch, d.Counters.TCReturnFragmentMissing, d.Counters.TCReturnFragmentExpired,
 		d.Counters.TCLocalFragmentPasses, d.Counters.TCSharedFragmentPasses,
 		d.Counters.TokenReservationFailures, d.Counters.RewriteFailures,
 		d.Counters.SharedIngressFragmentPasses, d.Counters.SharedEgressFragmentPasses,

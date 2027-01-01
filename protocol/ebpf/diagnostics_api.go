@@ -47,7 +47,6 @@ func diagnosticsForAPI(diagnostics EBPFDiagnostics) adapter.EBPFRuntimeDiagnosti
 	for index := range result.Attachments {
 		result.Attachments[index].Selections = cloneBackendSelections(result.Attachments[index].Selections)
 	}
-	result.SelfBypass.FallbackAttempts = slices.Clone(diagnostics.SelfBypass.FallbackAttempts)
 	result.Local.BypassRuleSet = cloneBypassRuleSetDiagnostics(diagnostics.Local.BypassRuleSet)
 	result.Shared.BypassRuleSet = cloneBypassRuleSetDiagnostics(diagnostics.Shared.BypassRuleSet)
 	result.UDP.Receive = slices.Clone(diagnostics.UDP.Receive)

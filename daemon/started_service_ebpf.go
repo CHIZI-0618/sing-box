@@ -120,7 +120,6 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			Decision: source.SelfBypass.Decision, Producer: source.SelfBypass.Producer,
 			Visibility: source.SelfBypass.Visibility, Cleanup: source.SelfBypass.Cleanup,
 			Reclaim: source.SelfBypass.Reclaim, Attachment: source.SelfBypass.Attachment,
-			FallbackReason:   source.SelfBypass.FallbackReason,
 			ReclaimAttempts:  source.SelfBypass.ReclaimAttempts,
 			ReclaimedSockets: source.SelfBypass.ReclaimedSockets,
 			ReclaimFailures:  source.SelfBypass.ReclaimFailures,
@@ -166,7 +165,7 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			Nat: &EBPFUDPNATDiagnostics{
 				ActiveSessions: int64(source.UDP.NAT.ActiveSessions), CreatedSessions: source.UDP.NAT.CreatedSessions,
 				CapacityEvictions: source.UDP.NAT.CapacityEvictions, QueueDrops: source.UDP.NAT.QueueDrops,
-				QueueDepth: int64(source.UDP.NAT.QueueDepth), QueueCapacity: int64(source.UDP.NAT.QueueCapacity),
+				QueueDepth: int64(source.UDP.NAT.QueueDepth),
 				QueueBytes: int64(source.UDP.NAT.QueueBytes), QueueByteCapacity: int64(source.UDP.NAT.QueueByteCapacity),
 				WriteCalls: source.UDP.NAT.WriteCalls, WriteBatches: source.UDP.NAT.WriteBatches, WritePackets: source.UDP.NAT.WritePackets,
 				SocketReleaseEvents: source.UDP.NAT.SocketReleaseEvents, SocketReleaseMatched: source.UDP.NAT.SocketReleaseMatched,
@@ -218,7 +217,6 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			TcAssignmentUpdateFailures:    source.Counters.TCAssignmentUpdateFailures,
 			TcReturnUpdateFailures:        source.Counters.TCReturnUpdateFailures,
 			TcReturnConflicts:             source.Counters.TCReturnConflicts,
-			TcReturnLookupFailures:        source.Counters.TCReturnLookupFailures,
 			TcReturnFlowMissing:           source.Counters.TCReturnFlowMissing,
 			TcReturnGenerationMismatch:    source.Counters.TCReturnGenerationMismatch,
 			TcReturnFragmentMissing:       source.Counters.TCReturnFragmentMissing,
@@ -237,11 +235,6 @@ func marshalEBPFDiagnostics(source adapter.EBPFRuntimeDiagnostics) *EBPFInboundD
 			FakeIPICMPPassThrough:         source.Counters.FakeIPICMPPassThrough,
 			FakeIPICMPRewriteFailureDrops: source.Counters.FakeIPICMPRewriteFailureDrops,
 		},
-	}
-	for _, attempt := range source.SelfBypass.FallbackAttempts {
-		destination.SelfBypass.FallbackAttempts = append(destination.SelfBypass.FallbackAttempts, &EBPFSelfBypassFallbackAttempt{
-			Candidate: attempt.Candidate, Stage: attempt.Stage, Reason: attempt.Reason, Detail: attempt.Detail,
-		})
 	}
 	for _, attachment := range source.Attachments {
 		destination.Attachments = append(destination.Attachments, &EBPFAttachmentDiagnostics{
@@ -268,7 +261,7 @@ func marshalEBPFSelections(states map[string]adapter.EBPFBackendSelection) map[s
 			Selected: state.Selected, Stage: state.Stage, FallbackReason: state.FallbackReason,
 		}
 		for _, attempt := range state.FallbackAttempts {
-			entry.FallbackAttempts = append(entry.FallbackAttempts, &EBPFSelfBypassFallbackAttempt{
+			entry.FallbackAttempts = append(entry.FallbackAttempts, &EBPFFallbackAttempt{
 				Candidate: attempt.Candidate, Stage: attempt.Stage, Reason: attempt.Reason, Detail: attempt.Detail,
 			})
 		}

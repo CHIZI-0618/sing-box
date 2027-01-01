@@ -71,7 +71,6 @@ func addUDPNATDiagnostics(d *UDPNATDiagnostics, other UDPNATDiagnostics) {
 	d.CapacityEvictions += other.CapacityEvictions
 	d.QueueDrops += other.QueueDrops
 	d.QueueDepth += other.QueueDepth
-	d.QueueCapacity += other.QueueCapacity
 	d.QueueBytes += other.QueueBytes
 	d.QueueByteCapacity += other.QueueByteCapacity
 	d.WriteCalls += other.WriteCalls

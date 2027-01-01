@@ -7,7 +7,7 @@ import (
 
 // EBPFDiagnosticsSchemaVersion versions the complete GetEBPFDiagnostics
 // response. It remains available even when no eBPF inbound is running.
-const EBPFDiagnosticsSchemaVersion = 40
+const EBPFDiagnosticsSchemaVersion = 41
 
 // EBPFDiagnosticsProvider exposes a running inbound's eBPF state to the
 // sing-box API without coupling the API service to the optional eBPF package.
@@ -70,13 +70,13 @@ type EBPFMapSemantics struct {
 }
 
 type EBPFBackendSelection struct {
-	Requested        string                          `json:"requested"`
-	Probed           string                          `json:"probed"`
-	Verified         bool                            `json:"verified"`
-	Selected         string                          `json:"selected,omitempty"`
-	Stage            string                          `json:"stage"`
-	FallbackReason   string                          `json:"fallback_reason,omitempty"`
-	FallbackAttempts []EBPFSelfBypassFallbackAttempt `json:"fallback_attempts,omitempty"`
+	Requested        string                `json:"requested"`
+	Probed           string                `json:"probed"`
+	Verified         bool                  `json:"verified"`
+	Selected         string                `json:"selected,omitempty"`
+	Stage            string                `json:"stage"`
+	FallbackReason   string                `json:"fallback_reason,omitempty"`
+	FallbackAttempts []EBPFFallbackAttempt `json:"fallback_attempts,omitempty"`
 }
 
 type EBPFMapEntryCount struct {
@@ -84,7 +84,7 @@ type EBPFMapEntryCount struct {
 	Entries uint32
 }
 
-type EBPFSelfBypassFallbackAttempt struct {
+type EBPFFallbackAttempt struct {
 	Candidate string `json:"candidate"`
 	Stage     string `json:"stage"`
 	Reason    string `json:"reason"`
@@ -123,20 +123,18 @@ type EBPFPathDiagnostics struct {
 }
 
 type EBPFSelfBypassDiagnostics struct {
-	Decision         string                          `json:"decision"`
-	Producer         string                          `json:"producer"`
-	Visibility       string                          `json:"visibility"`
-	Cleanup          string                          `json:"cleanup"`
-	Reclaim          string                          `json:"reclaim"`
-	Attachment       string                          `json:"attachment"`
-	FallbackReason   string                          `json:"fallback_reason"`
-	ReclaimAttempts  uint64                          `json:"reclaim_attempts"`
-	ReclaimedSockets uint64                          `json:"reclaimed_sockets"`
-	ReclaimFailures  uint64                          `json:"reclaim_failures"`
-	ReclaimLastAt    *time.Time                      `json:"reclaim_last_at"`
-	StorageFailures  uint64                          `json:"storage_failures"`
-	CookieFallbacks  uint64                          `json:"cookie_fallbacks"`
-	FallbackAttempts []EBPFSelfBypassFallbackAttempt `json:"fallback_attempts"`
+	Decision         string     `json:"decision"`
+	Producer         string     `json:"producer"`
+	Visibility       string     `json:"visibility"`
+	Cleanup          string     `json:"cleanup"`
+	Reclaim          string     `json:"reclaim"`
+	Attachment       string     `json:"attachment"`
+	ReclaimAttempts  uint64     `json:"reclaim_attempts"`
+	ReclaimedSockets uint64     `json:"reclaimed_sockets"`
+	ReclaimFailures  uint64     `json:"reclaim_failures"`
+	ReclaimLastAt    *time.Time `json:"reclaim_last_at"`
+	StorageFailures  uint64     `json:"storage_failures"`
+	CookieFallbacks  uint64     `json:"cookie_fallbacks"`
 }
 
 type EBPFUDPStatus struct {
@@ -314,7 +312,6 @@ type EBPFUDPNATDiagnostics struct {
 	CapacityEvictions              uint64 `json:"capacity_evictions"`
 	QueueDrops                     uint64 `json:"queue_drops"`
 	QueueDepth                     int64  `json:"queue_depth"`
-	QueueCapacity                  int    `json:"queue_capacity"`
 	QueueBytes                     int64  `json:"queue_bytes"`
 	QueueByteCapacity              int64  `json:"queue_byte_capacity"`
 	WriteCalls                     uint64 `json:"write_calls"`
@@ -366,7 +363,6 @@ type EBPFCounters struct {
 	TCAssignmentUpdateFailures    uint64 `json:"tc_assignment_update_failures"`
 	TCReturnUpdateFailures        uint64 `json:"tc_return_update_failures"`
 	TCReturnConflicts             uint64 `json:"tc_return_conflicts"`
-	TCReturnLookupFailures        uint64 `json:"tc_return_lookup_failures"`
 	TCReturnFlowMissing           uint64 `json:"tc_return_flow_missing"`
 	TCReturnGenerationMismatch    uint64 `json:"tc_return_generation_mismatch"`
 	TCReturnFragmentMissing       uint64 `json:"tc_return_fragment_missing"`

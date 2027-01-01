@@ -34,7 +34,7 @@ func TestMarshalEBPFSelectionMetadata(t *testing.T) {
 	source := adapter.EBPFRuntimeDiagnostics{
 		Selections: map[string]adapter.EBPFBackendSelection{"tc.listener": {
 			Requested: "sockmap", Probed: "pass", Verified: true, Selected: "direct", Stage: "registration",
-			FallbackAttempts: []adapter.EBPFSelfBypassFallbackAttempt{{Candidate: "sockmap", Reason: "rejected"}},
+			FallbackAttempts: []adapter.EBPFFallbackAttempt{{Candidate: "sockmap", Reason: "rejected"}},
 		}},
 		Recovery: adapter.EBPFRecoveryStatus{CgroupRingbufDropsKnown: true, CgroupRingbufDrops: 2, CgroupQueueOverflows: 3, CgroupDeadlineOverflows: 4},
 	}
@@ -166,7 +166,7 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 			}},
 			Counters: adapter.EBPFCounters{
 				TCSharedFragmentPasses: 9,
-				TCReturnUpdateFailures: 2, TCReturnConflicts: 3, TCReturnLookupFailures: 4,
+				TCReturnUpdateFailures: 2, TCReturnConflicts: 3,
 				TCReturnFlowMissing: 1, TCReturnGenerationMismatch: 1, TCReturnFragmentMissing: 1, TCReturnFragmentExpired: 1,
 				ProcessOwnerUpdateFailures: 7, ProcessMetadataUpdateFailures: 8,
 			},
@@ -199,8 +199,8 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 				CgroupRingbufDrops:   1,
 				CgroupQueueOverflows: 2,
 			},
-			SelfBypass: adapter.EBPFSelfBypassDiagnostics{
-				FallbackAttempts: []adapter.EBPFSelfBypassFallbackAttempt{{Candidate: "sk_storage", Stage: "map_create", Reason: "unavailable", Detail: "not supported"}},
+			Selections: map[string]adapter.EBPFBackendSelection{"self.self_bypass": {
+				FallbackAttempts: []adapter.EBPFFallbackAttempt{{Candidate: "sk_storage", Stage: "map_create", Reason: "unavailable", Detail: "not supported"}}},
 			},
 			UDP: adapter.EBPFUDPStatus{
 				State:                 "release_notification",
@@ -283,7 +283,7 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 		t.Fatalf("waiting or maintenance progress lost during marshalling: %+v", diagnostics)
 	}
 	if diagnostics.Recovery.CurrentIssue != "recovery_pending" || diagnostics.Tc.Assignment.SampledPeak != 23 || diagnostics.Tc.Returns.SampledPeak != 42 ||
-		len(diagnostics.SelfBypass.FallbackAttempts) != 1 || diagnostics.SelfBypass.FallbackAttempts[0].Stage != "map_create" {
+		len(diagnostics.Selections["self.self_bypass"].FallbackAttempts) != 1 || diagnostics.Selections["self.self_bypass"].FallbackAttempts[0].Stage != "map_create" {
 		t.Fatalf("diagnostic context lost during marshalling: %+v", diagnostics)
 	}
 	if diagnostics.Counters.TcReturnFlowMissing != 1 || diagnostics.Counters.TcReturnGenerationMismatch != 1 ||
@@ -336,7 +336,7 @@ func TestGetEBPFDiagnosticsUsesSingBoxAPI(t *testing.T) {
 		t.Fatalf("policy epoch diagnostics = %+v", diagnostics.Policy.Epoch)
 	}
 	if diagnostics.Tc.NetworkNamespace != "/proc/42/fd/7" || diagnostics.Tc.RoutingSlot != 2 || diagnostics.Counters.TcReturnUpdateFailures != 2 ||
-		diagnostics.Counters.TcReturnConflicts != 3 || diagnostics.Counters.TcReturnLookupFailures != 4 {
+		diagnostics.Counters.TcReturnConflicts != 3 {
 		t.Fatalf("isolated TC diagnostics = %+v", diagnostics)
 	}
 	if response.KernelRuntime == nil || len(response.KernelRuntime.Programs) != 1 ||
