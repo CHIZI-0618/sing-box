@@ -14,13 +14,8 @@ import (
 type sharedUDPClientTable struct {
 	sessions           udpSessionRegistry[*sharedUDPClientState]
 	redirectAccess     sync.Mutex
-	redirectReferences map[sharedUDPRedirectReference]uint32
-	redirectSessions   map[sharedUDPRedirectReference]sharedUDPClientReference
-}
-
-type sharedUDPClientReference struct {
-	key   udpSessionKey
-	state *sharedUDPClientState
+	redirectReferences map[udpRedirectSessionKey]uint32
+	redirectSessions   udpRedirectIndex[*sharedUDPClientState]
 }
 
 type sharedUDPClientState struct {
@@ -39,18 +34,13 @@ type sharedUDPRedirectBinding struct {
 	address    netip.Addr
 	packetInfo []byte
 	connected  bool
-	reference  sharedUDPRedirectReference
+	reference  udpRedirectSessionKey
 	sharedFlow *ECommon.SharedPacketRewriteFlowHandle
 	replyAlias bool
 }
 
-type sharedUDPRedirectReference struct {
-	client  netip.AddrPort
-	address netip.Addr
-}
-
 type sharedUDPRedirectRelease struct {
-	reference  sharedUDPRedirectReference
+	reference  udpRedirectSessionKey
 	sharedFlow *ECommon.SharedPacketRewriteFlowHandle
 }
 
@@ -107,13 +97,7 @@ func (t *sharedUDPClientTable) claimNATState(key udpSessionKey) *sharedUDPClient
 		state.access.Unlock()
 		return newState, true
 	}, func(state, newState *sharedUDPClientState) {
-		t.redirectAccess.Lock()
-		for redirectKey, reference := range t.redirectSessions {
-			if reference.key == key && reference.state == state {
-				t.redirectSessions[redirectKey] = sharedUDPClientReference{key: key, state: newState}
-			}
-		}
-		t.redirectAccess.Unlock()
+		transferUDPRedirects(&t.redirectAccess, &t.redirectSessions, key, state, newState, &newState.originals)
 	})
 }
 
@@ -121,7 +105,7 @@ func (t *sharedUDPClientTable) cachedPacketState(
 	client netip.AddrPort,
 	redirectAddress netip.Addr,
 ) (udpSessionKey, sharedUDPOriginalDestination, bool, bool) {
-	reference := sharedUDPRedirectReference{client: client, address: redirectAddress}
+	reference := udpRedirectSessionKey{client: client, address: redirectAddress}
 	t.redirectAccess.Lock()
 	clientReference, loaded := t.redirectSessions[reference]
 	t.redirectAccess.Unlock()
@@ -155,7 +139,7 @@ func (t *sharedUDPClientTable) setSharedBinding(
 	return t.setBindingState(
 		key,
 		redirectAddress,
-		sharedUDPRedirectReference{client: key.Source, address: redirectAddress},
+		udpRedirectSessionKey{client: key.Source, address: redirectAddress},
 		sharedUDPOriginalDestination{
 			original:   original,
 			sharedFlow: flow,
@@ -174,7 +158,7 @@ func (t *sharedUDPClientTable) setSharedReplyBinding(
 		key,
 		expectedState,
 		redirectAddress,
-		sharedUDPRedirectReference{client: key.Source, address: redirectAddress},
+		udpRedirectSessionKey{client: key.Source, address: redirectAddress},
 		sharedUDPOriginalDestination{original: original, sharedFlow: flow, replyAlias: true},
 	)
 }
@@ -183,7 +167,7 @@ func (t *sharedUDPClientTable) setExistingBindingState(
 	key udpSessionKey,
 	expectedState *sharedUDPClientState,
 	redirectAddress netip.Addr,
-	reference sharedUDPRedirectReference,
+	reference udpRedirectSessionKey,
 	original sharedUDPOriginalDestination,
 ) ([]sharedUDPRedirectRelease, bool) {
 	var released []sharedUDPRedirectRelease
@@ -201,7 +185,7 @@ func (t *sharedUDPClientTable) setExistingBindingState(
 func (t *sharedUDPClientTable) setBindingState(
 	key udpSessionKey,
 	redirectAddress netip.Addr,
-	reference sharedUDPRedirectReference,
+	reference udpRedirectSessionKey,
 	original sharedUDPOriginalDestination,
 ) ([]sharedUDPRedirectRelease, bool) {
 	var released []sharedUDPRedirectRelease
@@ -216,7 +200,7 @@ func (t *sharedUDPClientTable) setClientBinding(
 	key udpSessionKey,
 	clientState *sharedUDPClientState,
 	redirectAddress netip.Addr,
-	reference sharedUDPRedirectReference,
+	reference udpRedirectSessionKey,
 	original sharedUDPOriginalDestination,
 ) ([]sharedUDPRedirectRelease, bool) {
 	destination := original.original.Destination
@@ -268,15 +252,10 @@ func (t *sharedUDPClientTable) setClientBinding(
 
 	t.redirectAccess.Lock()
 	defer t.redirectAccess.Unlock()
-	if t.redirectSessions == nil {
-		t.redirectSessions = make(map[sharedUDPRedirectReference]sharedUDPClientReference)
-	}
-	t.redirectSessions[reference] = sharedUDPClientReference{key: key, state: clientState}
+	t.redirectSessions.put(reference, key, clientState)
 	if oldAddressUnused {
-		oldReference := sharedUDPRedirectReference{client: key.Source, address: current.address}
-		if old := t.redirectSessions[oldReference]; old.key == key && old.state == clientState {
-			delete(t.redirectSessions, oldReference)
-		}
+		oldReference := udpRedirectSessionKey{client: key.Source, address: current.address}
+		t.redirectSessions.remove(oldReference, key, clientState)
 	}
 	if !connected {
 		t.retainRedirectLocked(reference)
@@ -314,10 +293,8 @@ func (t *sharedUDPClientTable) retireClient(key udpSessionKey, expectedState *sh
 	t.redirectAccess.Lock()
 	defer t.redirectAccess.Unlock()
 	for address := range expectedState.originals.all() {
-		reference := sharedUDPRedirectReference{client: key.Source, address: address}
-		if current := t.redirectSessions[reference]; current.key == key && current.state == expectedState {
-			delete(t.redirectSessions, reference)
-		}
+		reference := udpRedirectSessionKey{client: key.Source, address: address}
+		t.redirectSessions.remove(reference, key, expectedState)
 	}
 	var released []sharedUDPRedirectRelease
 	for _, binding := range expectedState.bindings.all() {
@@ -335,14 +312,14 @@ func (t *sharedUDPClientTable) retireClient(key udpSessionKey, expectedState *sh
 	return released
 }
 
-func (t *sharedUDPClientTable) retainRedirectLocked(reference sharedUDPRedirectReference) {
+func (t *sharedUDPClientTable) retainRedirectLocked(reference udpRedirectSessionKey) {
 	if t.redirectReferences == nil {
-		t.redirectReferences = make(map[sharedUDPRedirectReference]uint32)
+		t.redirectReferences = make(map[udpRedirectSessionKey]uint32)
 	}
 	t.redirectReferences[reference]++
 }
 
-func (t *sharedUDPClientTable) releaseRedirectLocked(reference sharedUDPRedirectReference) bool {
+func (t *sharedUDPClientTable) releaseRedirectLocked(reference udpRedirectSessionKey) bool {
 	references := t.redirectReferences[reference]
 	if references > 1 {
 		t.redirectReferences[reference] = references - 1

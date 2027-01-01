@@ -27,17 +27,7 @@ const (
 type udpClientTable struct {
 	sessions         udpSessionRegistry[*udpClientState]
 	redirectAccess   sync.RWMutex
-	redirectSessions map[udpRedirectSessionKey]udpClientReference
-}
-
-type udpClientReference struct {
-	key   udpSessionKey
-	state *udpClientState
-}
-
-type udpRedirectSessionKey struct {
-	client  netip.AddrPort
-	address netip.Addr
+	redirectSessions udpRedirectIndex[*udpClientState]
 }
 
 type udpSessionScope uint8
@@ -133,22 +123,25 @@ func (t *udpClientTable) cachedCgroupOriginal(client netip.AddrPort, redirectAdd
 }
 
 func (t *udpClientTable) setCgroupBinding(key udpSessionKey, original commonEBPF.OriginalDestination, redirectAddress netip.Addr) {
-	state := t.loadOrCreate(key)
-	state.access.Lock()
-	state.cgroupOriginals.set(redirectAddress, original)
-	state.socketCookie = original.SocketCookie
-	state.cgroupDataPlane = true
-	state.bindings.set(original.Destination, udpRedirectBinding{
-		redirectAddress: redirectAddress,
-		packetInfo:      sourcePacketInfo(redirectAddress),
-		connected:       original.ConnectedUDP,
+	// Keep the generation stable until both the payload and index are published.
+	t.sessions.apply(key, newUDPClientState, func(state *udpClientState) {
+		state.access.Lock()
+		defer state.access.Unlock()
+		state.cgroupOriginals.set(redirectAddress, original)
+		state.socketCookie = original.SocketCookie
+		state.cgroupDataPlane = true
+		state.bindings.set(original.Destination, udpRedirectBinding{
+			redirectAddress: redirectAddress,
+			packetInfo:      sourcePacketInfo(redirectAddress),
+			connected:       original.ConnectedUDP,
+		})
+		t.publishRedirect(key, redirectAddress, state)
 	})
-	state.access.Unlock()
+}
+
+func (t *udpClientTable) publishRedirect(key udpSessionKey, address netip.Addr, state *udpClientState) {
 	t.redirectAccess.Lock()
-	if t.redirectSessions == nil {
-		t.redirectSessions = make(map[udpRedirectSessionKey]udpClientReference)
-	}
-	t.redirectSessions[udpRedirectSessionKey{client: key.Source, address: redirectAddress}] = udpClientReference{key: key, state: state}
+	t.redirectSessions.put(udpRedirectSessionKey{client: key.Source, address: address}, key, state)
 	t.redirectAccess.Unlock()
 }
 
@@ -167,12 +160,7 @@ func (t *udpClientTable) setCgroupReplyBinding(key udpSessionKey, expected *udpC
 			packetInfo:      sourcePacketInfo(redirectAddress),
 		})
 		expected.replyAliasCount++
-		t.redirectAccess.Lock()
-		if t.redirectSessions == nil {
-			t.redirectSessions = make(map[udpRedirectSessionKey]udpClientReference)
-		}
-		t.redirectSessions[udpRedirectSessionKey{client: key.Source, address: redirectAddress}] = udpClientReference{key: key, state: expected}
-		t.redirectAccess.Unlock()
+		t.publishRedirect(key, redirectAddress, expected)
 		return true
 	})
 }
@@ -215,13 +203,7 @@ func (t *udpClientTable) claimNATState(key udpSessionKey) *udpClientState {
 		state.access.Unlock()
 		return newState, true
 	}, func(state, newState *udpClientState) {
-		t.redirectAccess.Lock()
-		for redirectKey, reference := range t.redirectSessions {
-			if reference.key == key && reference.state == state {
-				t.redirectSessions[redirectKey] = udpClientReference{key: key, state: newState}
-			}
-		}
-		t.redirectAccess.Unlock()
+		transferUDPRedirects(&t.redirectAccess, &t.redirectSessions, key, state, newState, &newState.cgroupOriginals)
 	})
 }
 
@@ -424,21 +406,29 @@ func (t *udpClientTable) deleteWithCleanup(key udpSessionKey, expected *udpClien
 func (t *udpClientTable) retireState(key udpSessionKey, expected *udpClientState) udpSessionCleanup {
 	expected.access.Lock()
 	redirects := make([]netip.Addr, 0, expected.cgroupOriginals.len())
-	for address := range expected.cgroupOriginals.all() {
-		redirects = append(redirects, address)
-	}
-	assignments := make([]tcAssignmentCleanup, 0, expected.bindings.len())
+	var assignments []tcAssignmentCleanup
 	var returns []commonEBPF.TCReturnHandle
-	for destination, binding := range expected.bindings.all() {
-		if binding.tcReturn.IsValid() {
-			returns = append(returns, binding.tcReturn)
+	if expected.cgroupDataPlane {
+		t.redirectAccess.Lock()
+		for address := range expected.cgroupOriginals.all() {
+			if t.redirectSessions.remove(udpRedirectSessionKey{client: key.Source, address: address}, key, expected) {
+				redirects = append(redirects, address)
+			}
 		}
-		if binding.tcAssignmentKeyValid {
-			assignments = append(assignments, tcAssignmentCleanup{
-				destination:       destination,
-				keyInterfaceIndex: binding.tcAssignmentKeyInterfaceIndex,
-				assignment:        binding.tcAssignment,
-			})
+		t.redirectAccess.Unlock()
+	} else {
+		assignments = make([]tcAssignmentCleanup, 0, expected.bindings.len())
+		for destination, binding := range expected.bindings.all() {
+			if binding.tcReturn.IsValid() {
+				returns = append(returns, binding.tcReturn)
+			}
+			if binding.tcAssignmentKeyValid {
+				assignments = append(assignments, tcAssignmentCleanup{
+					destination:       destination,
+					keyInterfaceIndex: binding.tcAssignmentKeyInterfaceIndex,
+					assignment:        binding.tcAssignment,
+				})
+			}
 		}
 	}
 	expected.closed = true
@@ -447,14 +437,6 @@ func (t *udpClientTable) retireState(key udpSessionKey, expected *udpClientState
 	expected.cgroupDataPlane = false
 	expected.replyAliasCount = 0
 	expected.access.Unlock()
-	t.redirectAccess.Lock()
-	for _, address := range redirects {
-		lookupKey := udpRedirectSessionKey{client: key.Source, address: address}
-		if reference := t.redirectSessions[lookupKey]; reference.key == key && reference.state == expected {
-			delete(t.redirectSessions, lookupKey)
-		}
-	}
-	t.redirectAccess.Unlock()
 	return udpSessionCleanup{cgroupRedirects: redirects, tcAssignments: assignments, tcReturns: returns}
 }
 

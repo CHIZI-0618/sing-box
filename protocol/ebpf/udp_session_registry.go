@@ -2,7 +2,10 @@
 
 package ebpf
 
-import "sync"
+import (
+	"net/netip"
+	"sync"
+)
 
 const udpSessionShardCount = 16
 
@@ -132,4 +135,48 @@ func (r *udpSessionRegistry[S]) count() int {
 
 func (r *udpSessionRegistry[S]) shard(key udpSessionKey) *udpSessionShard[S] {
 	return &r.shards[shardIndexForAddrPort(key.Source, udpSessionShardCount)]
+}
+
+type udpRedirectSessionKey struct {
+	client  netip.AddrPort
+	address netip.Addr
+}
+
+type udpRedirectOwner[S comparable] struct {
+	key   udpSessionKey
+	state S
+}
+
+// The table's redirect lock also protects shared flow reference counts.
+type udpRedirectIndex[S comparable] map[udpRedirectSessionKey]udpRedirectOwner[S]
+
+func (index *udpRedirectIndex[S]) put(redirect udpRedirectSessionKey, key udpSessionKey, state S) {
+	if *index == nil {
+		*index = make(udpRedirectIndex[S])
+	}
+	(*index)[redirect] = udpRedirectOwner[S]{key, state}
+}
+
+func (index udpRedirectIndex[S]) remove(redirect udpRedirectSessionKey, key udpSessionKey, state S) bool {
+	if owner := index[redirect]; owner.key == key && owner.state == state {
+		delete(index, redirect)
+		return true
+	}
+	return false
+}
+
+// claim holds the shard exclusively, so the new generation's originals
+// cannot change. A redirect may already have been reused by another key.
+func transferUDPRedirects[S comparable, V any](access sync.Locker, index *udpRedirectIndex[S], key udpSessionKey, previous, next S, originals *inlineMap[netip.Addr, V]) {
+	if originals.len() == 0 {
+		return
+	}
+	access.Lock()
+	defer access.Unlock()
+	for address := range originals.all() {
+		redirect := udpRedirectSessionKey{client: key.Source, address: address}
+		if owner := (*index)[redirect]; owner.key == key && owner.state == previous {
+			(*index)[redirect] = udpRedirectOwner[S]{key, next}
+		}
+	}
 }
