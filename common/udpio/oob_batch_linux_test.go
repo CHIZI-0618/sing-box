@@ -619,3 +619,43 @@ func TestOOBPacketBatchSkipsTruncatedMessagesAndContinues(t *testing.T) {
 	}
 	buf.ReleaseMulti(nextBuffers)
 }
+
+func TestOOBPacketBatchDiscardsIncompleteControl(t *testing.T) {
+	receiver, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receiver.Close()
+	if err = enableIPv4PacketInfo(receiver); err != nil {
+		t.Fatal(err)
+	}
+	if err = receiver.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	sender, err := net.DialUDP("udp4", nil, receiver.LocalAddr().(*net.UDPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sender.Close()
+	reader, ok := NewOOBPacketBatchReadWaiter(receiver, 256)
+	if !ok {
+		t.Fatal("no batch reader")
+	}
+	reader.InitializeReadWaiter(N.ReadWaitOptions{BatchSize: 2})
+	// Force MSG_CTRUNC on just the first message in the same recvmmsg.
+	waiter := reader.(*oobPacketBatchReadWaiter)
+	waiter.control[0] = waiter.control[0][:1]
+	for _, payload := range []string{"incomplete", "ok"} {
+		if _, err = sender.Write([]byte(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	buffers, oobs, _, err := reader.WaitReadOOBPackets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer buf.ReleaseMulti(buffers)
+	if len(buffers) != 1 || string(buffers[0].Bytes()) != "ok" || !containsPacketInfo(oobs[0], unix.IPPROTO_IP, unix.IP_PKTINFO) || reader.Diagnostics().Truncated != 1 {
+		t.Fatalf("unexpected packet after control truncation: %+v", reader.Diagnostics())
+	}
+}
