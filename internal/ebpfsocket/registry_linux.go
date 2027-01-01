@@ -36,10 +36,10 @@ func Clear(manager adapter.NetworkManager, tracker *commonEBPF.SelfBypass) {
 	}
 }
 
-// Claim preserves compatibility with managers without explicit ownership transfer.
+// A live tracker must have an explicit owner before startup continues.
 func Claim(manager adapter.NetworkManager, tracker *commonEBPF.SelfBypass) bool {
 	claimer, ok := manager.(interface {
 		ClaimEBPFSelfBypass(*commonEBPF.SelfBypass) bool
 	})
-	return !ok || claimer.ClaimEBPFSelfBypass(tracker)
+	return ok && claimer.ClaimEBPFSelfBypass(tracker)
 }

@@ -17,7 +17,7 @@ func TestCloseUnclaimedEBPFSelfBypass(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = tracker.Close() })
 		manager := &NetworkManager{}
-		if err = manager.SetEBPFSelfBypass(tracker); err != nil {
+		if err = manager.SetEBPFSelfBypass(tracker, false); err != nil {
 			t.Fatal(err)
 		}
 		if claimed && !manager.ClaimEBPFSelfBypass(tracker) {
@@ -43,7 +43,7 @@ func TestClaimAfterUnclaimedCloseFails(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = tracker.Close() })
 	manager := &NetworkManager{}
-	if err = manager.SetEBPFSelfBypass(tracker); err != nil {
+	if err = manager.SetEBPFSelfBypass(tracker, false); err != nil {
 		t.Fatal(err)
 	}
 	if err = manager.CloseUnclaimedEBPFSelfBypass(); err != nil {
@@ -51,21 +51,6 @@ func TestClaimAfterUnclaimedCloseFails(t *testing.T) {
 	}
 	if manager.ClaimEBPFSelfBypass(tracker) {
 		t.Fatal("claimed a tracker the box already closed")
-	}
-}
-
-func TestEBPFLocalSocketAssignState(t *testing.T) {
-	manager := &NetworkManager{}
-	if manager.EBPFLocalSocketAssign() {
-		t.Fatal("socket assignment unexpectedly enabled by default")
-	}
-	manager.SetEBPFLocalSocketAssign(true)
-	if !manager.EBPFLocalSocketAssign() {
-		t.Fatal("socket assignment state was not published")
-	}
-	manager.SetEBPFLocalSocketAssign(false)
-	if manager.EBPFLocalSocketAssign() {
-		t.Fatal("socket assignment state was not cleared")
 	}
 }
 
@@ -78,7 +63,7 @@ func TestConcurrentClaimAndUnclaimedClose(t *testing.T) {
 			t.Fatal(err)
 		}
 		manager := &NetworkManager{}
-		if err = manager.SetEBPFSelfBypass(tracker); err != nil {
+		if err = manager.SetEBPFSelfBypass(tracker, false); err != nil {
 			t.Fatal(err)
 		}
 		var claimed bool

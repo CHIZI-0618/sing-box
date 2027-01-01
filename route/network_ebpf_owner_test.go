@@ -10,23 +10,26 @@ import (
 
 func TestSelfBypassOwnerHandoff(t *testing.T) {
 	m := new(NetworkManager)
+	if m.EBPFLocalSocketAssign() {
+		t.Fatal("socket assignment enabled before installation")
+	}
 	install := func() *commonEBPF.SelfBypass {
 		b, err := commonEBPF.NewSelfBypass()
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { b.Close() })
-		if err = m.SetEBPFSelfBypass(b); err != nil {
+		if err = m.SetEBPFSelfBypass(b, true); err != nil {
 			t.Fatal(err)
 		}
-		m.SetEBPFLocalSocketAssign(true)
+
 		return b
 	}
 	a := install()
 	if !m.ClaimEBPFSelfBypass(a) {
 		t.Fatal("claim")
 	}
-	if err := m.SetEBPFSelfBypass(a); err != nil {
+	if err := m.SetEBPFSelfBypass(a, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.CloseUnclaimedEBPFSelfBypass(); err != nil || a.IsClosed() {

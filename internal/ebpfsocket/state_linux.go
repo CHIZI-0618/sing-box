@@ -28,7 +28,7 @@ type State struct {
 	localSocketAssign atomic.Bool
 }
 
-func (r *State) SetEBPFSelfBypass(tracker *commonEBPF.SelfBypass) error {
+func (r *State) SetEBPFSelfBypass(tracker *commonEBPF.SelfBypass, localSocketAssign bool) error {
 	if tracker == nil {
 		return E.New("invalid eBPF self-bypass tracker")
 	}
@@ -37,6 +37,7 @@ func (r *State) SetEBPFSelfBypass(tracker *commonEBPF.SelfBypass) error {
 	if current := r.tracker.Load(); current != nil && current != tracker {
 		return E.New("eBPF self-bypass tracker is already configured")
 	}
+	r.localSocketAssign.Store(localSocketAssign)
 	r.tracker.Store(tracker)
 	return nil
 }
@@ -77,10 +78,6 @@ func (r *State) CloseUnclaimedEBPFSelfBypass() error {
 
 func (r *State) EBPFSelfBypass() *commonEBPF.SelfBypass {
 	return r.tracker.Load()
-}
-
-func (r *State) SetEBPFLocalSocketAssign(enabled bool) {
-	r.localSocketAssign.Store(enabled)
 }
 
 func (r *State) EBPFLocalSocketAssign() bool {

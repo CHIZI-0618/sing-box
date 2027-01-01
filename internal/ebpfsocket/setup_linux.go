@@ -60,18 +60,15 @@ func Prepare(networkManager adapter.NetworkManager, inbounds []option.Inbound) e
 		return err
 	}
 	setter, loaded := networkManager.(interface {
-		SetEBPFSelfBypass(*commonEBPF.SelfBypass) error
+		SetEBPFSelfBypass(*commonEBPF.SelfBypass, bool) error
 	})
 	if !loaded {
 		_ = tracker.Close()
 		return E.New("network manager does not support eBPF self-bypass sockets")
 	}
-	if err = setter.SetEBPFSelfBypass(tracker); err != nil {
+	if err = setter.SetEBPFSelfBypass(tracker, localSocketAssign); err != nil {
 		_ = tracker.Close()
 		return err
-	}
-	if setter, loaded := networkManager.(interface{ SetEBPFLocalSocketAssign(bool) }); loaded {
-		setter.SetEBPFLocalSocketAssign(localSocketAssign)
 	}
 	return nil
 }

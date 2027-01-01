@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
@@ -26,10 +25,10 @@ import (
 
 type testEBPFSelfBypassNetworkManager struct {
 	adapter.NetworkManager
-	registry dialer.EBPFSelfBypassRegistry
+	registry commonEBPF.SocketRegistry
 }
 
-func (m *testEBPFSelfBypassNetworkManager) EBPFSelfBypassRegistry() dialer.EBPFSelfBypassRegistry {
+func (m *testEBPFSelfBypassNetworkManager) EBPFSelfBypassRegistry() commonEBPF.SocketRegistry {
 	return m.registry
 }
 

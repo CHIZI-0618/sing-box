@@ -8,7 +8,6 @@ import (
 	"net/netip"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/control"
 	M "github.com/sagernet/sing/common/metadata"
 
@@ -43,14 +42,6 @@ func bindEBPFSelfBypassConnLifecycle(_ adapter.NetworkManager, conn net.Conn) ne
 
 func bindEBPFSelfBypassPacketConnLifecycle(_ adapter.NetworkManager, conn net.PacketConn) (net.PacketConn, error) {
 	return conn, nil
-}
-
-func PrepareEBPFSelfBypass(adapter.NetworkManager, []option.Inbound) error {
-	return nil
-}
-
-func CloseUnclaimedEBPFSelfBypass(adapter.NetworkManager) error {
-	return nil
 }
 
 func AppendEBPFSelfBypass(_ adapter.NetworkManager, controlFunc control.Func) control.Func {

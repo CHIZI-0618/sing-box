@@ -11,7 +11,6 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/internal/ebpfsocket"
-	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
@@ -19,10 +18,6 @@ import (
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/database64128/tfo-go/v2"
 )
-
-// EBPFSelfBypassRegistry is the library's value-only socket lifecycle contract.
-// Application dial attempts and lazy TFO ownership remain in this package.
-type EBPFSelfBypassRegistry = commonEBPF.SocketRegistry
 
 // bindEBPFSelfBypassConnLifecycle pairs userspace socket registration with the
 // returned connection's Close method. Kernel sock_release cleanup remains the
@@ -61,7 +56,7 @@ func bindEBPFSelfBypassPacketConnLifecycle(networkManager adapter.NetworkManager
 type selfBypassDialAttemptKey struct{}
 
 type selfBypassDialAttempt struct {
-	tracker EBPFSelfBypassRegistry
+	tracker commonEBPF.SocketRegistry
 	access  sync.Mutex
 	pending map[uint64]struct{}
 	done    bool
@@ -69,7 +64,7 @@ type selfBypassDialAttempt struct {
 
 var errSelfBypassDialDone = E.New("eBPF self-bypass dial attempt already finished")
 
-func newSelfBypassDialAttempt(tracker EBPFSelfBypassRegistry) *selfBypassDialAttempt {
+func newSelfBypassDialAttempt(tracker commonEBPF.SocketRegistry) *selfBypassDialAttempt {
 	return &selfBypassDialAttempt{tracker: tracker, pending: make(map[uint64]struct{})}
 }
 
@@ -219,7 +214,7 @@ func (d *DefaultDialer) openUDPWithSelfBypass(addr netip.Addr, base control.Func
 	return err
 }
 
-func (d *DefaultDialer) selfBypassTracker() EBPFSelfBypassRegistry {
+func (d *DefaultDialer) selfBypassTracker() commonEBPF.SocketRegistry {
 	if d.networkManager == nil {
 		return nil
 	}
@@ -277,15 +272,6 @@ func (d *DefaultDialer) dialSlowWithSelfBypass(dialer *tfo.Dialer, ctx context.C
 		}
 	}
 	return conn, nil
-}
-
-// CloseUnclaimedEBPFSelfBypass releases a tracker before inbound initialization.
-func CloseUnclaimedEBPFSelfBypass(manager adapter.NetworkManager) error {
-	return ebpfsocket.CloseUnclaimed(manager)
-}
-
-func PrepareEBPFSelfBypass(manager adapter.NetworkManager, inbounds []option.Inbound) error {
-	return ebpfsocket.Prepare(manager, inbounds)
 }
 
 // AppendEBPFSelfBypass appends the eBPF self-bypass registration callback to a

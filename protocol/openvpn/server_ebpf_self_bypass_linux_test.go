@@ -15,13 +15,12 @@ import (
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/transport/device"
 	ovpntransport "github.com/sagernet/sing-box/transport/openvpn"
 	ovpn "github.com/sagernet/sing-openvpn"
-	"github.com/sagernet/sing-tun"
+	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
 	"github.com/sagernet/sing/common/control"
@@ -120,7 +119,7 @@ func (r *recordingSelfBypassRegistry) snapshot() map[uint64]recordingSelfBypassR
 
 type testOpenVPNNetworkManager struct {
 	adapter.NetworkManager
-	registry         dialer.EBPFSelfBypassRegistry
+	registry         commonEBPF.SocketRegistry
 	autoDetectFunc   control.Func
 	interfaceFinder  control.InterfaceFinder
 	interfaceMonitor tun.DefaultInterfaceMonitor
@@ -138,7 +137,7 @@ func (m *testOpenVPNNetworkManager) AutoRedirectOutputMarkFunc() control.Func {
 	return nil
 }
 
-func (m *testOpenVPNNetworkManager) EBPFSelfBypassRegistry() dialer.EBPFSelfBypassRegistry {
+func (m *testOpenVPNNetworkManager) EBPFSelfBypassRegistry() commonEBPF.SocketRegistry {
 	return m.registry
 }
 

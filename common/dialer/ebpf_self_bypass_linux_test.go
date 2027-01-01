@@ -102,8 +102,8 @@ func (*boundSocketAssignManager) InterfaceFinder() control.InterfaceFinder {
 	return control.NewDefaultInterfaceFinder()
 }
 
-func (*boundSocketAssignManager) EBPFLocalSocketAssign() bool                    { return true }
-func (*boundSocketAssignManager) EBPFSelfBypassRegistry() EBPFSelfBypassRegistry { return nil }
+func (*boundSocketAssignManager) EBPFLocalSocketAssign() bool                       { return true }
+func (*boundSocketAssignManager) EBPFSelfBypassRegistry() commonEBPF.SocketRegistry { return nil }
 
 func TestBindWithExplicitAddressSkipsPortReservation(t *testing.T) {
 	ctx := service.ContextWith[adapter.NetworkManager](t.Context(), &boundSocketAssignManager{})
@@ -249,7 +249,7 @@ func (m *selfBypassTestNetworkManager) EBPFSelfBypass() *commonEBPF.SelfBypass {
 	return m.tracker
 }
 
-func (m *selfBypassTestNetworkManager) EBPFSelfBypassRegistry() EBPFSelfBypassRegistry {
+func (m *selfBypassTestNetworkManager) EBPFSelfBypassRegistry() commonEBPF.SocketRegistry {
 	return m.tracker
 }
 
