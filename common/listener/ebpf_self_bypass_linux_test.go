@@ -9,6 +9,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
@@ -130,18 +131,18 @@ func TestListenerUDPEBPFSelfBypassLifecycle(t *testing.T) {
 		require.Equal(t, []bool{true}, registry.unregisterFDAlive)
 	})
 
-	t.Run("packet_lifetime_belongs_to_caller", func(t *testing.T) {
+	t.Run("independent_packet_socket_preserves_native_type", func(t *testing.T) {
 		registry := newTestListenerSelfBypassRegistry(true)
 		ctx := service.ContextWith[adapter.NetworkManager](t.Context(), &testListenerSelfBypassNetworkManager{registry: registry})
 		l := New(Options{Context: ctx, DisableLog: true})
 		conn, err := l.ListenPacket(net.ListenConfig{}, ctx, "udp4", "127.0.0.1:0")
 		require.NoError(t, err)
-		require.Implements(t, (*syscall.Conn)(nil), conn)
+		defer conn.Close()
+		require.IsType(t, (*net.UDPConn)(nil), conn)
 		require.NoError(t, l.Close())
+		require.NoError(t, conn.SetDeadline(time.Time{}))
+		require.Zero(t, registry.registerCalls)
 		require.Zero(t, registry.unregisterCalls)
-		require.NoError(t, conn.Close())
-		require.NoError(t, conn.Close())
-		require.Equal(t, []bool{true}, registry.unregisterFDAlive)
 	})
 
 	t.Run("concurrent_transport_and_listener_close", func(t *testing.T) {

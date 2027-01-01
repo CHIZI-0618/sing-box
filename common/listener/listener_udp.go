@@ -88,10 +88,8 @@ func (l *Listener) ListenUDPForTransport(listenConfig net.ListenConfig, wrap fun
 	return owner, nil
 }
 
-// ListenPacket creates an independent socket. Its caller owns Close,
-// including the registration, regardless of the primary listener's lifetime.
 func (l *Listener) ListenPacket(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, error) {
-	packetConn, err := ListenNetworkNamespace[net.PacketConn](l.ctx, l.listenOptions.NetNs, func() (net.PacketConn, error) {
+	return ListenNetworkNamespace[net.PacketConn](l.ctx, l.listenOptions.NetNs, func() (net.PacketConn, error) {
 		listenConfig.Control = control.Append(listenConfig.Control, control.UDPSocketBuffer(UDPSocketBufferSize()))
 		if l.listenOptions.BindInterface != "" {
 			listenConfig.Control = control.Append(listenConfig.Control, l.bindInterfaceFunc())
@@ -104,10 +102,6 @@ func (l *Listener) ListenPacket(listenConfig net.ListenConfig, ctx context.Conte
 		}
 		return listenConfig.ListenPacket(ctx, network, address)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return l.bindPacketConn(packetConn, nil)
 }
 
 func (l *Listener) UDPAddr() M.Socksaddr {
