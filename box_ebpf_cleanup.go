@@ -5,7 +5,10 @@ package box
 import (
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/internal/ebpfcleanup"
+	"github.com/sagernet/sing-box/internal/ebpfsocket"
+	"github.com/sagernet/sing-box/option"
 	E "github.com/sagernet/sing/common/exceptions"
 )
 
@@ -32,5 +35,24 @@ func retryRetainedEBPFResourcesOnClose() error {
 			time.Sleep(ebpfCloseRetryDelay)
 		}
 	}
+	return err
+}
+
+func prepareEBPFSockets(manager adapter.NetworkManager, inbounds []option.Inbound) error {
+	return ebpfsocket.Prepare(manager, inbounds)
+}
+
+// The constructor owns rollback until its result is ready. The first scope
+// cleanup runs last, after every inbound has had a chance to detach.
+func finishEBPFSetup(manager adapter.NetworkManager, instance *Box, err error) error {
+	if instance == nil {
+		if closeErr := ebpfsocket.CloseUnclaimed(manager); closeErr != nil {
+			return E.Errors(err, E.Cause(closeErr, "rollback eBPF self-bypass"))
+		}
+		return err
+	}
+	instance.scope.Add(func() error {
+		return E.Errors(ebpfsocket.CloseUnclaimed(manager), retryRetainedEBPFResourcesOnClose())
+	})
 	return err
 }
