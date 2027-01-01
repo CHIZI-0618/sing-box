@@ -26,6 +26,16 @@ func (l *Listener) ListenUDP() (net.PacketConn, error) {
 }
 
 func (l *Listener) ListenUDPWithConfig(listenConfig net.ListenConfig) (net.PacketConn, error) {
+	_, err := l.ListenUDPForTransport(listenConfig, nil)
+	if err != nil {
+		return nil, err
+	}
+	return l.udpConn, nil
+}
+
+// ListenUDPForTransport shares the transport's Close with the listener.
+// ListenUDPWithConfig keeps returning the raw socket for OOB and QUIC.
+func (l *Listener) ListenUDPForTransport(listenConfig net.ListenConfig, wrap func(*net.UDPConn) net.PacketConn) (net.PacketConn, error) {
 	bindAddr := M.SocksaddrFrom(l.listenOptions.Listen.Build(netip.AddrFrom4([4]byte{127, 0, 0, 1})), l.listenOptions.ListenPort)
 	listenConfig.Control = control.Append(listenConfig.Control, control.UDPSocketBuffer(UDPSocketBufferSize()))
 	var followInterface func(conn syscall.Conn)
@@ -65,33 +75,23 @@ func (l *Listener) ListenUDPWithConfig(listenConfig net.ListenConfig) (net.Packe
 	if err != nil {
 		return nil, err
 	}
-	rawUDPConn := udpConn.(*net.UDPConn)
-	if err = l.registerPrimaryUDP(rawUDPConn); err != nil {
-		_ = rawUDPConn.Close()
+	owner, err := l.adoptUDP(udpConn.(*net.UDPConn), bindAddr, wrap)
+	if err != nil {
 		return nil, err
 	}
-	l.udpConn = rawUDPConn
-	l.udpAddr = bindAddr
 	if followInterface != nil {
 		followInterface(l.udpConn)
 	}
 	if !l.disableLog {
 		l.logger.Info("udp server started at ", udpConn.LocalAddr())
 	}
-	return udpConn, nil
+	return owner, nil
 }
 
+// ListenPacket creates an independent socket. Its caller owns Close,
+// including the registration, regardless of the primary listener's lifetime.
 func (l *Listener) ListenPacket(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, error) {
-	packetConn, cleanup, err := l.ListenPacketWithCleanup(listenConfig, ctx, network, address)
-	if err != nil {
-		return nil, err
-	}
-	l.addEBPFCleanup(cleanup)
-	return packetConn, nil
-}
-
-func (l *Listener) listenPacket(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, error) {
-	return ListenNetworkNamespace[net.PacketConn](l.ctx, l.listenOptions.NetNs, func() (net.PacketConn, error) {
+	packetConn, err := ListenNetworkNamespace[net.PacketConn](l.ctx, l.listenOptions.NetNs, func() (net.PacketConn, error) {
 		listenConfig.Control = control.Append(listenConfig.Control, control.UDPSocketBuffer(UDPSocketBufferSize()))
 		if l.listenOptions.BindInterface != "" {
 			listenConfig.Control = control.Append(listenConfig.Control, l.bindInterfaceFunc())
@@ -104,6 +104,10 @@ func (l *Listener) listenPacket(listenConfig net.ListenConfig, ctx context.Conte
 		}
 		return listenConfig.ListenPacket(ctx, network, address)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return l.bindPacketConn(packetConn, nil)
 }
 
 func (l *Listener) UDPAddr() M.Socksaddr {
@@ -155,8 +159,7 @@ func (l *Listener) loopUDPIn() {
 				if l.shutdown.Load() && E.IsClosed(err) {
 					return
 				}
-				l.releaseUDP()
-				l.udpConn.Close()
+				l.udpOwner.Close()
 				l.logger.Error("udp listener closed: ", err)
 				return
 			}
@@ -183,8 +186,7 @@ func (l *Listener) loopUDPIn() {
 				if l.shutdown.Load() && E.IsClosed(err) {
 					return
 				}
-				l.releaseUDP()
-				l.udpConn.Close()
+				l.udpOwner.Close()
 				l.logger.Error("udp listener closed: ", err)
 				return
 			}
@@ -211,8 +213,7 @@ func (l *Listener) loopUDPInBatch(handler adapter.PacketBatchHandler, readWaiter
 			if l.shutdown.Load() && E.IsClosed(err) {
 				return
 			}
-			l.releaseUDP()
-			l.udpConn.Close()
+			l.udpOwner.Close()
 			l.logger.Error("udp listener closed: ", err)
 			return
 		}

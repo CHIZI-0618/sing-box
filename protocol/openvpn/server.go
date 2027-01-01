@@ -208,9 +208,6 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 		return err
 	}
 	scope.Add(s.listener.Close)
-	if packetConn != nil {
-		scope.Add(packetConn.Close)
-	}
 	serverOptions := s.serverOptions
 	if streamListener != nil {
 		serverOptions.Transport.ListenAddress = streamListener.Addr().String()

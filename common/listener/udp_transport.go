@@ -1,37 +1,45 @@
 package listener
 
 import (
-	"context"
 	"net"
+	"os"
+
+	M "github.com/sagernet/sing/common/metadata"
 )
 
-// ListenUDPForTransport lets the transport close its wrapper before the
-// listener shuts down. Both owners share the bound socket's registration.
-func (l *Listener) ListenUDPForTransport(config net.ListenConfig, wrap func(*net.UDPConn) net.PacketConn) (net.PacketConn, error) {
-	conn, err := l.ListenUDPWithConfig(config)
+// Publish the raw I/O socket and its Close owner together. Close may have
+// won while the transport was starting, in which case roll back both.
+func (l *Listener) adoptUDP(raw *net.UDPConn, addr M.Socksaddr, wrap func(*net.UDPConn) net.PacketConn) (net.PacketConn, error) {
+	owner, err := l.bindPacketConn(raw, wrap)
 	if err != nil {
 		return nil, err
 	}
-	if wrap != nil {
-		conn = wrap(l.udpConn)
+	l.interfaceAccess.Lock()
+	if l.shutdown.Load() || l.udpOwner != nil {
+		l.interfaceAccess.Unlock()
+		_ = owner.Close()
+		if l.shutdown.Load() {
+			return nil, net.ErrClosed
+		}
+		return nil, os.ErrExist
 	}
-	return l.bindUDPTransport(conn), nil
+	l.udpConn = raw
+	l.udpOwner = owner
+	l.udpAddr = addr
+	l.interfaceAccess.Unlock()
+	return owner, nil
 }
 
-// ListenPacketWithCleanup binds a packet socket like ListenPacket, but returns
-// any eBPF self-bypass cleanup callback directly to the caller instead of
-// binding its lifetime to Listener.Close. Callers that close short-lived or
-// session-scoped UDP sockets before Listener.Close should invoke cleanup before
-// closing the socket so the cookie is unregistered while the FD is still open.
-func (l *Listener) ListenPacketWithCleanup(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, func(), error) {
-	packetConn, err := l.listenPacket(listenConfig, ctx, network, address)
+// Register the bound socket before handing it to a transport. A failed
+// registration must not construct a transport or start interface watchers.
+func (l *Listener) bindPacketConn(conn net.PacketConn, wrap func(*net.UDPConn) net.PacketConn) (net.PacketConn, error) {
+	cleanup, err := l.registerUDP(conn)
 	if err != nil {
-		return nil, nil, err
+		_ = conn.Close()
+		return nil, err
 	}
-	cleanup, err := l.registerUDP(packetConn)
-	if err != nil {
-		_ = packetConn.Close()
-		return nil, nil, err
+	if wrap != nil {
+		conn = wrap(conn.(*net.UDPConn))
 	}
-	return packetConn, cleanup, nil
+	return wrapPacketConn(conn, cleanup), nil
 }

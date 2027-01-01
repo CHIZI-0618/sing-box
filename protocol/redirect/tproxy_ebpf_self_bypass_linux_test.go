@@ -106,7 +106,7 @@ func TestTProxyPacketWriterUnregistersSocketsOnOwnClose(t *testing.T) {
 	writer := &tproxyPacketWriter{
 		ctx:         ctx,
 		listener:    ln,
-		source:      sink.LocalAddr().(*net.UDPAddr).AddrPort(),
+		source:      M.SocksaddrFromNet(sink.LocalAddr()),
 		destination: M.SocksaddrFrom(netip.MustParseAddr("127.0.0.1"), 0),
 	}
 
@@ -133,6 +133,9 @@ func TestTProxyPacketWriterUnregistersSocketsOnOwnClose(t *testing.T) {
 	require.NotNil(t, batchWriter)
 
 	writer.close()
+	writer.close()
+	_, err = writer.cachedBatchWriter()
+	require.ErrorIs(t, err, net.ErrClosed)
 	require.Equal(t, 2, registry.unregisterCalls)
 	require.Equal(t, []bool{true, true}, registry.unregisterFDAlive)
 

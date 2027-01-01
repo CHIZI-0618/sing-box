@@ -45,6 +45,7 @@ type Listener struct {
 	tcpListener net.Listener
 	systemProxy settings.SystemProxy
 	udpConn     *net.UDPConn
+	udpOwner    net.PacketConn
 	udpAddr     M.Socksaddr
 	udpBatchState
 	packetOutbound       chan *N.PacketBuffer
@@ -151,7 +152,9 @@ func (l *Listener) Close() error {
 		for _, element := range l.interfaceCallbacks {
 			interfaceFinder.UnregisterInterfaceUpdateCallback(element)
 		}
+		l.interfaceCallbacks = nil
 	}
+	owner := l.udpOwner
 	l.interfaceAccess.Unlock()
 	var err error
 	if l.systemProxy != nil {
@@ -160,10 +163,9 @@ func (l *Listener) Close() error {
 		}
 		err = E.Errors(err, l.systemProxy.Close())
 	}
-	l.runEBPFCleanups()
 	return E.Errors(err, common.Close(
 		l.tcpListener,
-		common.PtrOrNil(l.udpConn),
+		owner,
 	))
 }
 
@@ -222,6 +224,11 @@ func (l *Listener) followBindInterface() (control.Func, func(conn syscall.Conn))
 			}).Index)
 		})
 		l.interfaceAccess.Lock()
+		if l.shutdown.Load() {
+			l.interfaceAccess.Unlock()
+			interfaceFinder.UnregisterInterfaceUpdateCallback(element)
+			return
+		}
 		l.interfaceCallbacks = append(l.interfaceCallbacks, element)
 		l.interfaceAccess.Unlock()
 		iif, err := interfaceFinder.ByName(interfaceName)
