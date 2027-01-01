@@ -91,7 +91,9 @@ func bindEBPFOutboundPort(fd int, ports *outboundPortSequence, bind func(fd int,
 					_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
 				}
 				return nil
-			case errors.Is(err, unix.EADDRINUSE), errors.Is(err, unix.EACCES):
+			case errors.Is(err, unix.EADDRINUSE), errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM):
+				// Android can reject individual source ports with EPERM. Keep
+				// retries bounded and propagate errors from the final bind.
 			default:
 				return err
 			}

@@ -224,3 +224,37 @@ type socketAssignNetworkManager struct {
 }
 
 func (m socketAssignNetworkManager) EBPFLocalSocketAssign() bool { return m.enabled }
+
+func TestOutboundPortDenied(t *testing.T) {
+	fd, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	ports := outboundPortSequence{order: newPortPermutation(32), low: 32000, refreshed: time.Now()}
+	var first uint16
+	err = bindEBPFOutboundPort(fd, &ports, func(_ int, port uint16) error {
+		if first == 0 {
+			first = port
+			return unix.EPERM
+		}
+		if port == 0 || port == first {
+			t.Fatalf("expected another candidate, got %d after %d", port, first)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	err = bindEBPFOutboundPort(fd, &ports, func(_ int, port uint16) error {
+		attempts++
+		if port == 0 {
+			return unix.EACCES
+		}
+		return unix.EPERM
+	})
+	if !errors.Is(err, unix.EACCES) || attempts != 2*ebpfOutboundPortAttempts+1 {
+		t.Fatalf("attempts %d, err %v", attempts, err)
+	}
+}
