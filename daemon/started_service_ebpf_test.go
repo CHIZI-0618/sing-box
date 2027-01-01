@@ -430,11 +430,40 @@ func TestMergeEBPFKernelRuntimeDeduplicatesSharedResources(t *testing.T) {
 		ObservedAt: 2, Programs: []*EBPFProgramDiagnostics{{Id: 1}, {Id: 2}},
 		MapOccupancy: &EBPFMapOccupancyDiagnostics{Status: "warning", Maps: []*EBPFMapDiagnostics{{Id: 3}, {Id: 4}}},
 	}
-	aggregate := mergeEBPFKernelRuntime(mergeEBPFKernelRuntime(nil, first), second)
+	var collector ebpfKernelAggregate
+	collector.add(first)
+	collector.add(second)
+	aggregate := collector.result
 	if len(aggregate.Programs) != 2 || len(aggregate.MapOccupancy.Maps) != 2 || aggregate.MapOccupancy.Status != "warning" {
 		t.Fatalf("bad aggregate: %+v", aggregate)
 	}
 	if len(first.Programs) != 1 || len(first.MapOccupancy.Maps) != 1 {
 		t.Fatal("aggregate mutated inbound snapshot")
+	}
+}
+
+func BenchmarkEBPFKernelRuntimeResponse(b *testing.B) {
+	// One shared program and map per inbound, plus private resources.
+	inputs := make([]adapter.EBPFKernelRuntimeDiagnostics, 8)
+	for j := range inputs {
+		for id := range 16 {
+			var key uint32
+			if id != 0 {
+				key = uint32(j*16 + id)
+			}
+			inputs[j].Programs = append(inputs[j].Programs, adapter.EBPFProgramDiagnostics{ID: key + 1})
+			inputs[j].MapOccupancy.Maps = append(inputs[j].MapOccupancy.Maps, adapter.EBPFMapDiagnostics{ID: key + 1})
+		}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		var collector ebpfKernelAggregate
+		for _, input := range inputs {
+			collector.add(marshalEBPFKernelRuntime(input))
+		}
+		result := collector.result
+		if len(result.Programs) != 121 || len(result.MapOccupancy.Maps) != 121 {
+			b.Fatal("wrong aggregate")
+		}
 	}
 }

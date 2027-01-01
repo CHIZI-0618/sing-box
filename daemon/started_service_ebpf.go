@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/service"
 )
 
@@ -22,6 +23,7 @@ func (s *StartedService) GetEBPFDiagnostics(ctx context.Context, request *EBPFDi
 	if manager == nil {
 		return response, nil
 	}
+	var aggregate ebpfKernelAggregate
 	for _, inbound := range manager.Inbounds() {
 		provider, loaded := inbound.(adapter.EBPFDiagnosticsProvider)
 		if !loaded {
@@ -30,10 +32,11 @@ func (s *StartedService) GetEBPFDiagnostics(ctx context.Context, request *EBPFDi
 		entry := marshalEBPFDiagnostics(provider.EBPFDiagnostics())
 		if request.GetDeep() {
 			entry.KernelRuntime = marshalEBPFKernelRuntime(provider.EBPFKernelRuntime(ctx))
-			response.KernelRuntime = mergeEBPFKernelRuntime(response.KernelRuntime, entry.KernelRuntime)
+			aggregate.add(entry.KernelRuntime)
 		}
 		response.Inbounds = append(response.Inbounds, entry)
 	}
+	response.KernelRuntime = aggregate.result
 	return response, nil
 }
 
@@ -46,13 +49,13 @@ func marshalEBPFKernelRuntime(source adapter.EBPFKernelRuntimeDiagnostics) *EBPF
 			Error:  source.MapOccupancy.Error,
 		},
 	}
-	for _, program := range source.Programs {
-		destination.Programs = append(destination.Programs, &EBPFProgramDiagnostics{
+	destination.Programs = common.Map(source.Programs, func(program adapter.EBPFProgramDiagnostics) *EBPFProgramDiagnostics {
+		return &EBPFProgramDiagnostics{
 			Id: program.ID, Name: program.Name, Type: program.Type,
 			MapCount: int32(program.MapCount), MapIDs: program.MapIDs,
-		})
-	}
-	for _, item := range source.MapOccupancy.Maps {
+		}
+	})
+	destination.MapOccupancy.Maps = common.Map(source.MapOccupancy.Maps, func(item adapter.EBPFMapDiagnostics) *EBPFMapDiagnostics {
 		destinationMap := &EBPFMapDiagnostics{
 			Metadata: &EBPFMapSemantics{
 				Purpose: item.Metadata.Purpose, Lifecycle: item.Metadata.Lifecycle,
@@ -67,11 +70,11 @@ func marshalEBPFKernelRuntime(source adapter.EBPFKernelRuntimeDiagnostics) *EBPF
 			AllocationMode: item.AllocationMode, OccupancyReason: item.OccupancyReason,
 			ObservationFallback: item.ObservationFallback,
 		}
-		for _, count := range item.EntryBreakdown {
-			destinationMap.EntryBreakdown = append(destinationMap.EntryBreakdown, &EBPFMapEntryCount{Kind: count.Kind, Entries: count.Entries})
-		}
-		destination.MapOccupancy.Maps = append(destination.MapOccupancy.Maps, destinationMap)
-	}
+		destinationMap.EntryBreakdown = common.Map(item.EntryBreakdown, func(count adapter.EBPFMapEntryCount) *EBPFMapEntryCount {
+			return &EBPFMapEntryCount{Kind: count.Kind, Entries: count.Entries}
+		})
+		return destinationMap
+	})
 	return destination
 }
 
@@ -290,30 +293,32 @@ func optionalUnixMillis(value *time.Time) *int64 {
 	return &milliseconds
 }
 
-func mergeEBPFKernelRuntime(aggregate, current *EBPFKernelRuntimeDiagnostics) *EBPFKernelRuntimeDiagnostics {
-	if aggregate == nil {
-		aggregate = &EBPFKernelRuntimeDiagnostics{ObservedAt: current.ObservedAt, MapOccupancy: &EBPFMapOccupancyDiagnostics{Status: "pass"}}
+// Keep the ID sets for one request. Each inbound contributes its own
+// snapshot, including resources it may share with previous inbounds.
+type ebpfKernelAggregate struct {
+	result         *EBPFKernelRuntimeDiagnostics
+	programs, maps map[uint32]bool
+}
+
+func (a *ebpfKernelAggregate) add(current *EBPFKernelRuntimeDiagnostics) {
+	if a.result == nil {
+		a.result = &EBPFKernelRuntimeDiagnostics{ObservedAt: current.ObservedAt, MapOccupancy: &EBPFMapOccupancyDiagnostics{Status: "pass"}}
+		a.programs = make(map[uint32]bool, len(current.Programs))
+		a.maps = make(map[uint32]bool, len(current.GetMapOccupancy().GetMaps()))
 	}
+	aggregate := a.result
 	aggregate.ObservedAt = max(aggregate.ObservedAt, current.ObservedAt)
-	programs := make(map[uint32]bool)
-	for _, program := range aggregate.Programs {
-		programs[program.Id] = true
-	}
 	for _, program := range current.Programs {
-		if !programs[program.Id] {
+		if !a.programs[program.Id] {
 			aggregate.Programs = append(aggregate.Programs, program)
-			programs[program.Id] = true
+			a.programs[program.Id] = true
 		}
-	}
-	maps := make(map[uint32]bool)
-	for _, item := range aggregate.MapOccupancy.Maps {
-		maps[item.Id] = true
 	}
 	if current.MapOccupancy != nil {
 		for _, item := range current.MapOccupancy.Maps {
-			if !maps[item.Id] {
+			if !a.maps[item.Id] {
 				aggregate.MapOccupancy.Maps = append(aggregate.MapOccupancy.Maps, item)
-				maps[item.Id] = true
+				a.maps[item.Id] = true
 			}
 		}
 		if current.MapOccupancy.Error != "" {
@@ -327,5 +332,4 @@ func mergeEBPFKernelRuntime(aggregate, current *EBPFKernelRuntimeDiagnostics) *E
 	if current.ProgramsError != "" {
 		aggregate.ProgramsError = current.ProgramsError
 	}
-	return aggregate
 }
