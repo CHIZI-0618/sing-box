@@ -35,17 +35,13 @@ func (i *Inbound) newTCConnection(
 ) {
 	source := M.SocksaddrFromNet(conn.RemoteAddr()).AddrPort()
 	destination := M.SocksaddrFromNet(conn.LocalAddr()).AddrPort()
-	assignment, err := backend.LookupAssignment(commonEBPF.ProtocolTCP, source, destination, 0, true)
+	assignment, returnHandle, err := backend.AcceptTCP(source, destination)
 	i.requestTCAssignmentMaintenance()
 	if err != nil {
-		i.counters.recordAssignmentLookupFailure(err)
-		i.tcpWarnings.errorContext(i.logger, ctx, "lookup TC eBPF TCP assignment: ", err)
-		_ = conn.Close()
-		return
-	}
-	returnHandle, err := backend.AcquireReturnRoute(commonEBPF.ProtocolTCP, source, destination)
-	if err != nil {
-		i.tcpWarnings.errorContext(i.logger, ctx, "retain TC eBPF TCP return route: ", err)
+		if !errors.Is(err, commonEBPF.ErrTCReturnRoute) {
+			i.counters.recordAssignmentLookupFailure(err)
+		}
+		i.tcpWarnings.errorContext(i.logger, ctx, "accept TC eBPF TCP connection: ", err)
 		_ = conn.Close()
 		return
 	}
@@ -113,7 +109,7 @@ func (i *Inbound) prepareTCPacket(
 	// The receiving ifindex belongs to the isolated namespace, not the
 	// original host interface. Original interface metadata is in the value.
 	assignmentKeyInterfaceIndex := uint32(0)
-	assignment, err := backend.LookupAssignment(commonEBPF.ProtocolUDP, client, destination, assignmentKeyInterfaceIndex, false)
+	assignment, err := backend.LookupUDPAssignment(client, destination, assignmentKeyInterfaceIndex)
 	if requestMaintenance {
 		i.requestTCAssignmentMaintenance()
 	}
@@ -219,14 +215,13 @@ func (i *Inbound) deleteTCAssignments(key udpSessionKey, assignments []tcAssignm
 		return
 	}
 	for _, cleanup := range assignments {
-		if _, err := backend.RemoveAssignmentIfMatch(
-			commonEBPF.ProtocolUDP,
+		if _, err := backend.ReleaseUDPAssignmentIfMatch(
 			key.Source,
 			cleanup.destination,
 			cleanup.keyInterfaceIndex,
 			cleanup.assignment,
 		); err != nil && !errors.Is(err, unix.EBADF) {
-			i.udpWarnings.cleanup.warn(i.logger, "delete TC eBPF UDP assignment: ", err)
+			i.udpWarnings.cleanup.warn(i.logger, "release TC eBPF UDP assignment: ", err)
 		}
 	}
 }

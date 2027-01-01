@@ -33,7 +33,7 @@ import (
 type ingressProbe struct {
 	tcListenerHandler
 	epoch                     time.Time
-	echo                      atomic.Bool
+	echo, alias               atomic.Bool
 	done                      chan ingressSample
 	stop                      chan struct{}
 	batches, groups, sessions atomic.Uint64
@@ -87,6 +87,9 @@ func (p *ingressProbe) NewPacketConnectionEx(_ context.Context, conn N.PacketCon
 			sample.sequence = binary.BigEndian.Uint32(b.Bytes())
 		}
 		if p.echo.Load() {
+			if p.alias.Load() {
+				d.Port++
+			}
 			sample.err = conn.WritePacket(b, d)
 		} else {
 			b.Release()
@@ -283,7 +286,11 @@ func (p *ingressProbe) run(t testing.TB, clients []*net.UDPConn, dest netip.Addr
 				if echo {
 					n, from, err := clients[id%len(clients)].ReadFromUDPAddrPort(reply)
 					ingressCheck(t, err)
-					if n != size || from != s.destination || binary.BigEndian.Uint32(reply) != s.sequence {
+					want := s.destination
+					if p.alias.Load() {
+						want = netip.AddrPortFrom(dest, want.Port()+1)
+					}
+					if n != size || from != want || binary.BigEndian.Uint32(reply) != s.sequence {
 						t.Fatalf("wrong echo for %d from %s", id, from)
 					}
 					s.received = time.Now()
@@ -405,7 +412,7 @@ func TestTCUDPBindingRepublication(t *testing.T) {
 	backend := i.tcBackend()
 	source := clients[0].LocalAddr().(*net.UDPAddr).AddrPort()
 	target := netip.AddrPortFrom(dest, 9000)
-	old, err := backend.LookupAssignment(commonEBPF.ProtocolUDP, source, target, 0, false)
+	old, err := backend.LookupUDPAssignment(source, target, 0)
 	ingressCheck(t, err)
 	key := udpSessionKey{Source: source, Scope: udpSessionScopeLocalTC, SocketCookie: old.SocketCookie, InterfaceIndex: old.InterfaceIndex}
 	state, ok := i.udpClientTable.load(key)
@@ -421,7 +428,7 @@ func TestTCUDPBindingRepublication(t *testing.T) {
 	if binding, ok := state.redirectBinding(alias); !ok || binding.replyAlias || !binding.tcReturn.IsValid() {
 		t.Fatal("reply alias did not become a retained assignment")
 	}
-	released, err := backend.RemoveAssignmentIfMatch(commonEBPF.ProtocolUDP, source, target, 0, old)
+	released, err := backend.ReleaseUDPAssignmentIfMatch(source, target, 0, old)
 	ingressCheck(t, err)
 	if !released {
 		t.Fatal("failed to retire original assignment")
@@ -461,6 +468,32 @@ func TestTCUDPBindingRepublication(t *testing.T) {
 	}
 }
 
+// The first reply from the alternate port must work after handover,
+// without waiting for maintenance to remove the previous network's alias.
+func TestTCUDPAliasHandover(t *testing.T) {
+	for _, v6 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ipv6=%v", v6), func(t *testing.T) {
+			p, clients, dest := setupIngress(t, false, v6, 1)
+			i := p.inbound
+			i.stopTCAssignmentJanitor()
+			i.networkManager = &testInterfaceNetworkManager{defaultMonitor: &testDefaultInterfaceMonitor{current: &control.Interface{Name: "sbin0"}}}
+			i.ensureNetworkGeneration()
+			p.echo.Store(true)
+			p.alias.Store(true)
+			p.run(t, clients, dest, 1, 64, 1)
+			for network := uint64(2); network <= 4; network++ {
+				start := time.Now()
+				i.InterfaceUpdated(context.Background())
+				if i.currentNetworkGeneration() != network || i.pendingTCNetworkGenerationValue() != 0 {
+					t.Fatal("network generation was not applied")
+				}
+				p.run(t, clients, dest, 1, 64, 1)
+				t.Logf("network=%d handover through first alias reply=%s", network, time.Since(start))
+			}
+		})
+	}
+}
+
 // Simulate handover entirely in the test namespace. Keep the client fd and
 // tuple across the switch so an old assignment cannot pass as a new session.
 func TestTCUDPNetworkHandover(t *testing.T) {
@@ -474,7 +507,7 @@ func TestTCUDPNetworkHandover(t *testing.T) {
 	source := clients[0].LocalAddr().(*net.UDPAddr).AddrPort()
 	target := netip.AddrPortFrom(dest, 9000)
 	lookup := func() (commonEBPF.TCAssignment, error) {
-		return i.tcBackend().LookupAssignment(commonEBPF.ProtocolUDP, source, target, 0, false)
+		return i.tcBackend().LookupUDPAssignment(source, target, 0)
 	}
 	first, err := lookup()
 	ingressCheck(t, err)
@@ -513,7 +546,7 @@ func TestTCUDPNetworkHandover(t *testing.T) {
 	if first.SocketCookie == 0 || second.SocketCookie != first.SocketCookie || second.NetworkGeneration != 2 || second.Generation == first.Generation {
 		t.Fatalf("invalid transition: %+v -> %+v", first, second)
 	}
-	if removed, err := i.tcBackend().RemoveAssignmentIfMatch(commonEBPF.ProtocolUDP, source, target, 0, first); err != nil || removed {
+	if removed, err := i.tcBackend().ReleaseUDPAssignmentIfMatch(source, target, 0, first); err != nil || removed {
 		t.Fatalf("old cleanup matched new assignment: removed=%v err=%v", removed, err)
 	}
 	p.run(t, clients, dest, 1, 64, 1)
@@ -529,7 +562,7 @@ func TestTCUDPConnectedPortReuse(t *testing.T) {
 	remote := net.UDPAddrFromAddrPort(netip.AddrPortFrom(dest, 9000))
 	backend := p.inbound.tcBackend()
 	lookup := func() commonEBPF.TCAssignment {
-		value, err := backend.LookupAssignment(commonEBPF.ProtocolUDP, local.AddrPort(), remote.AddrPort(), 0, false)
+		value, err := backend.LookupUDPAssignment(local.AddrPort(), remote.AddrPort(), 0)
 		ingressCheck(t, err)
 		return value
 	}
@@ -543,7 +576,7 @@ func TestTCUDPConnectedPortReuse(t *testing.T) {
 	if current.SocketCookie == 0 || previous.SocketCookie == current.SocketCookie || previous.Generation == current.Generation || p.inbound.udpNat.diagnostics().ActiveSessions != 2 {
 		t.Fatalf("reused stale socket identity: %+v -> %+v", previous, current)
 	}
-	if removed, err := backend.RemoveAssignmentIfMatch(commonEBPF.ProtocolUDP, local.AddrPort(), remote.AddrPort(), 0, previous); err != nil || removed {
+	if removed, err := backend.ReleaseUDPAssignmentIfMatch(local.AddrPort(), remote.AddrPort(), 0, previous); err != nil || removed {
 		t.Fatalf("old cleanup affected replacement: removed=%v err=%v", removed, err)
 	}
 	p.run(t, []*net.UDPConn{connected}, dest, 1, 64, 1)

@@ -341,7 +341,7 @@ func (s *udpClientState) replaceTCAssignment(
 	// A delayed batch must not overwrite a newer publication. Generations
 	// are opaque, so only resolve conflicts against the authoritative map.
 	if previous.tcAssignmentKeyValid {
-		current, err := backend.LookupAssignment(commonEBPF.ProtocolUDP, client, destination, index, false)
+		current, err := backend.LookupUDPAssignment(client, destination, index)
 		if err != nil {
 			return err
 		}
@@ -350,7 +350,7 @@ func (s *udpClientState) replaceTCAssignment(
 			return commonEBPF.ErrTCAssignmentStale
 		}
 	}
-	handle, err := backend.AcquireReturnRoute(commonEBPF.ProtocolUDP, client, destination)
+	handle, err := backend.AcquireUDPReturnRoute(client, destination, assignment.NetworkGeneration)
 	if err != nil {
 		return err
 	}

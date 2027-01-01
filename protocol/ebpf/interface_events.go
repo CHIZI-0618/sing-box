@@ -134,6 +134,8 @@ func (i *Inbound) applyTCNetworkGenerationLocked(generation uint32) bool {
 		}
 		return false
 	}
+	// Old return keys can now be reclaimed even without more traffic.
+	i.requestTCAssignmentMaintenance()
 	return true
 }
 
