@@ -17,23 +17,20 @@ import (
 )
 
 type slowOpenConn struct {
-	dialer       *DefaultDialer
-	dialFunc     func(ctx context.Context, network string, address string, payload []byte) (net.Conn, error)
-	ctx          context.Context
-	cancel       context.CancelFunc
-	netns        string
-	network      string
-	destination  M.Socksaddr
-	conn         atomic.Pointer[net.TCPConn]
-	create       chan struct{}
-	done         chan struct{}
-	access       sync.Mutex
-	closeAccess  sync.Mutex
-	closed       bool
-	closeOnce    sync.Once
-	tcpClosed    atomic.Bool
-	closeHandler atomic.Value // func(*net.TCPConn)
-	err          error
+	slowOpenLifecycle
+	dialer      *DefaultDialer
+	dialFunc    func(ctx context.Context, network string, address string, payload []byte) (net.Conn, error)
+	ctx         context.Context
+	cancel      context.CancelFunc
+	netns       string
+	network     string
+	destination M.Socksaddr
+	conn        atomic.Pointer[net.TCPConn]
+	create      chan struct{}
+	done        chan struct{}
+	access      sync.Mutex
+	closeOnce   sync.Once
+	err         error
 }
 
 func (d *DefaultDialer) newSlowOpenConn(ctx context.Context, network string, destination M.Socksaddr) *slowOpenConn {
@@ -47,19 +44,6 @@ func (d *DefaultDialer) newSlowOpenConn(ctx context.Context, network string, des
 		destination: destination,
 		create:      make(chan struct{}),
 		done:        make(chan struct{}),
-	}
-}
-
-func (c *slowOpenConn) setCloseHandler(handler func(*net.TCPConn)) {
-	c.closeHandler.Store(handler)
-}
-
-func (c *slowOpenConn) closeTCP(conn *net.TCPConn) {
-	if !c.tcpClosed.Swap(true) {
-		if handler, loaded := c.closeHandler.Load().(func(*net.TCPConn)); loaded {
-			handler(conn)
-		}
-		_ = conn.Close()
 	}
 }
 
@@ -110,15 +94,7 @@ func (c *slowOpenConn) Write(b []byte) (n int, err error) {
 		c.err = err
 	} else {
 		n = len(b)
-		tcpConn := conn.(*net.TCPConn)
-		c.closeAccess.Lock()
-		closed := c.closed
-		if !closed {
-			c.conn.Store(tcpConn)
-		}
-		c.closeAccess.Unlock()
-		if closed {
-			c.closeTCP(tcpConn)
+		if !c.publishTCP(conn.(*net.TCPConn)) {
 			err = os.ErrClosed
 			c.err = err
 		}
@@ -129,10 +105,7 @@ func (c *slowOpenConn) Write(b []byte) (n int, err error) {
 
 func (c *slowOpenConn) Close() error {
 	c.closeOnce.Do(func() {
-		c.closeAccess.Lock()
-		c.closed = true
-		conn := c.conn.Load()
-		c.closeAccess.Unlock()
+		conn := c.stopTCP()
 		close(c.done)
 		c.cancel()
 		if conn != nil {
