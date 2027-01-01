@@ -30,3 +30,45 @@ func TestMissingProcessRetainsOwner(t *testing.T) {
 		t.Fatalf("missing process: owner=%+v err=%v", info, err)
 	}
 }
+
+// Track the number of full procfs scans as well as lookup time. The
+// candidate case must find the socket again without another global scan.
+func BenchmarkProcessPathResolution(b *testing.B) {
+	inode := openProcessSocket(b)
+	uid := uint32(os.Geteuid())
+	for _, name := range []string{"candidate", "cold"} {
+		b.Run(name, func(b *testing.B) {
+			s := &linuxSearcher{euid: uid, candidates: make(map[uint32][]int)}
+			if _, err := s.findProcessPaths(inode, uid); err != nil {
+				b.Fatal(err)
+			}
+			before := s.scanGeneration
+			b.ReportAllocs()
+			for b.Loop() {
+				if name == "cold" {
+					s.ResetCache()
+				}
+				if _, err := s.findProcessPaths(inode, uid); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(s.scanGeneration-before)/float64(b.N), "scans/op")
+		})
+	}
+}
+
+func TestProcessPathScanBoundaries(t *testing.T) {
+	uid := uint32(os.Geteuid())
+	s := &linuxSearcher{euid: uid, candidates: make(map[uint32][]int)}
+	first := openProcessSocket(t)
+	if _, err := s.findProcessPaths(first, uid+1); err == nil || s.scanGeneration != 0 {
+		t.Fatalf("unauthorized search: scans=%d err=%v", s.scanGeneration, err)
+	}
+	if _, err := s.findProcessPaths(first, uid); err != nil || s.scanGeneration != 1 {
+		t.Fatalf("cold search: scans=%d err=%v", s.scanGeneration, err)
+	}
+	second := openProcessSocket(t)
+	if _, err := s.findProcessPaths(second, uid); err != nil || s.scanGeneration != 1 {
+		t.Fatalf("new socket of known process: scans=%d err=%v", s.scanGeneration, err)
+	}
+}

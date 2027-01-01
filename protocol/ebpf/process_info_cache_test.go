@@ -163,3 +163,26 @@ func TestProcessInfoCacheExpiryOrder(t *testing.T) {
 		t.Fatal("replacement expired early")
 	}
 }
+
+// A reused PID with a different UID is a miss immediately. For the same
+// UID, the cache bounds reuse by its positive lifetime.
+func TestProcessCachePIDReuse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := newProcessInfoCache()
+		key := processInfoCacheKey{processID: 123, userID: 1000}
+		cache.store(key, &adapter.ConnectionOwner{ProcessPaths: []string{"/old"}}, nil, time.Now())
+		reused := key
+		reused.userID++
+		if _, _, hit := cache.load(reused, time.Now()); hit {
+			t.Fatal("PID reuse crossed a UID boundary")
+		}
+		time.Sleep(processInfoCacheLifetime)
+		replacement := &adapter.ConnectionOwner{ProcessPaths: []string{"/new"}}
+		got, err, resolved := cache.loadOrResolve(key, func() (*adapter.ConnectionOwner, error) {
+			return replacement, nil
+		})
+		if !resolved || err != nil || got != replacement {
+			t.Fatalf("PID reuse after expiry: %+v, %v", got, err)
+		}
+	})
+}
