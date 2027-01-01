@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sagernet/sing/common/buf"
 	E "github.com/sagernet/sing/common/exceptions"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -187,7 +188,9 @@ func querySocketDiag(fd int, request []byte) (inode, uid uint32, err error) {
 	if err != nil {
 		return 0, 0, E.Cause(err, "write netlink request")
 	}
-	buffer := make([]byte, 64<<10)
+	response := buf.NewSize(64 << 10)
+	defer response.Release()
+	buffer := response.FreeBytes()
 	n, err := syscall.Read(fd, buffer)
 	if err != nil {
 		return 0, 0, E.Cause(err, "read netlink response")
@@ -240,12 +243,14 @@ func dumpSocketDiagFamily(family, protocol uint8, source netip.AddrPort, destina
 	if err != nil {
 		return 0, 0, E.Cause(err, "write netlink request")
 	}
+	response := buf.NewSize(64 << 10)
+	defer response.Release()
 	var (
 		localMatch       socketDiagEntry
 		hasLocalMatch    bool
 		wildcardMatch    socketDiagEntry
 		hasWildcardMatch bool
-		buffer           = make([]byte, 64<<10)
+		buffer           = response.FreeBytes()
 		n                int
 		messages         []syscall.NetlinkMessage
 	)
