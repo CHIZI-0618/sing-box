@@ -3,6 +3,7 @@
 package ebpf
 
 import (
+	"bytes"
 	"net"
 	"net/netip"
 	"testing"
@@ -55,14 +56,15 @@ func TestUDPClientStateReplacementKeepsNewBindings(t *testing.T) {
 	client := netip.MustParseAddrPort("192.0.2.10:53000")
 	destination := netip.MustParseAddrPort("1.1.1.1:53")
 	key := udpSessionKey{Source: client, Scope: udpSessionScopeLocalTC}
-	table.setDirectBinding(key, destination, nil, 1)
-	oldState, _ := table.load(key)
-	oldState.access.Lock()
-	oldState.natOwned = true
-	oldState.access.Unlock()
+	mac := net.HardwareAddr{2, 0, 0, 0, 0, 1}
+	table.setDirectBinding(key, destination, mac, 1)
+	oldState := table.claimNATState(key)
 	claimed := table.claimNATState(key)
 	if claimed == oldState {
 		t.Fatal("NAT state claim reused the previous generation")
+	}
+	if claimed.processSocketCookie() != 1 || !bytes.Equal(claimed.sourceMACAddress(), mac) {
+		t.Fatal("handoff lost the socket cookie or source MAC")
 	}
 	newDestination := netip.MustParseAddrPort("8.8.8.8:53")
 	table.setDirectBinding(key, newDestination, nil, 2)
@@ -158,10 +160,7 @@ func TestSharedUDPClientStateReplacementKeepsNewBindings(t *testing.T) {
 	destination := netip.MustParseAddrPort("1.1.1.1:53")
 	redirect := netip.MustParseAddr("127.0.0.1")
 	table.setSharedBinding(key, commonEBPF.OriginalDestination{Destination: destination}, redirect, nil)
-	oldState, _ := table.load(key)
-	oldState.access.Lock()
-	oldState.natOwned = true
-	oldState.access.Unlock()
+	oldState := table.claimNATState(key)
 	claimed := table.claimNATState(key)
 	if claimed == oldState {
 		t.Fatal("shared NAT state claim reused the previous generation")

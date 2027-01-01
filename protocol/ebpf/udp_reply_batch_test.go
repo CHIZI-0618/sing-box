@@ -4,7 +4,6 @@ package ebpf
 
 import (
 	"errors"
-	N "github.com/sagernet/sing/common/network"
 	"net"
 	"net/netip"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
 )
 
 type discardReplyBatch struct{}
@@ -22,6 +22,7 @@ func (discardReplyBatch) WritePacketBatch(buffers []*buf.Buffer, _ []M.Socksaddr
 	buf.ReleaseMulti(buffers)
 	return nil
 }
+
 func (discardReplyBatch) WriteOOBPacketBatch(buffers []*buf.Buffer, _ [][]byte, _ []M.Socksaddr) error {
 	buf.ReleaseMulti(buffers)
 	return nil
