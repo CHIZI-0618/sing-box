@@ -13,10 +13,8 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/bufio"
 	"github.com/sagernet/sing/common/json/badoption"
-	N "github.com/sagernet/sing/common/network"
 	"github.com/sagernet/sing/service"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
@@ -44,6 +42,7 @@ type testEBPFSelfBypassRegistry struct {
 	unregisterCalls      int
 	unregisterFDAlive    []bool
 	registeredCookieList []uint64
+	released             []uint64
 }
 
 func newTestEBPFSelfBypassRegistry(needsUnregister bool) *testEBPFSelfBypassRegistry {
@@ -103,6 +102,7 @@ func (r *testEBPFSelfBypassRegistry) UnregisterCookie(cookie uint64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.unregisterCalls++
+	r.released = append(r.released, cookie)
 	fd := r.fdByCookie[cookie]
 	_, err := syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_TYPE)
 	r.unregisterFDAlive = append(r.unregisterFDAlive, err == nil)
@@ -110,7 +110,7 @@ func (r *testEBPFSelfBypassRegistry) UnregisterCookie(cookie uint64) error {
 }
 
 func TestIKEv2ServerListenUDPEBPFSelfBypassLifecycle(t *testing.T) {
-	t.Run("userspace_unregister_on_close_before_fd_closed", func(t *testing.T) {
+	t.Run("scope_releases_captured_cookie_after_transport_close", func(t *testing.T) {
 		registry := newTestEBPFSelfBypassRegistry(true)
 		logger := log.NewNOPFactory().Logger()
 		scope := adapter.NewScope(t.Context(), logger)
@@ -132,37 +132,30 @@ func TestIKEv2ServerListenUDPEBPFSelfBypassLifecycle(t *testing.T) {
 		require.Equal(t, 1, registry.registerCalls)
 		require.Equal(t, 0, registry.unregisterCalls)
 
-		// Verify Upstream, SyscallConn, and Replaceable preserve batch I/O via bufio.NewPacketConn.
-		udpConn, ok := common.Cast[*net.UDPConn](packetConn)
-		require.True(t, ok)
-		require.NotNil(t, udpConn)
-		syscallConn, ok := packetConn.(syscall.Conn)
-		require.True(t, ok)
-		rawConn, err := syscallConn.SyscallConn()
-		require.NoError(t, err)
-		require.NotNil(t, rawConn)
-		rPolicy, ok := packetConn.(N.ReaderWithUpstream)
-		require.True(t, ok)
-		require.True(t, rPolicy.ReaderReplaceable())
-		wPolicy, ok := packetConn.(N.WriterWithUpstream)
-		require.True(t, ok)
-		require.True(t, wPolicy.WriterReplaceable())
+		require.IsType(t, (*net.UDPConn)(nil), packetConn)
 		conn := bufio.NewPacketConn(packetConn)
-		require.Same(t, packetConn, conn)
 		_, readBatchOK := bufio.CreatePacketBatchReadWaiter(conn)
 		require.True(t, readBatchOK)
 		_, writeBatchOK := bufio.CreatePacketBatchWriter(conn)
 		require.True(t, writeBatchOK)
 
-		// Closing via packetConn (like sing-ikev2 Server.Close) must unregister while FD is alive.
+		// sing-ikev2 can close the raw socket before the listener's scope
+		// unwinds. Cleanup must use the original cookie, even if the port
+		// has already been reused and the active registry has changed.
+		addr := packetConn.LocalAddr().(*net.UDPAddr)
 		require.NoError(t, packetConn.Close())
-		require.Equal(t, 1, registry.unregisterCalls)
-		require.Equal(t, []bool{true}, registry.unregisterFDAlive)
-
-		// Repeated Close and scope.Close must be idempotent.
-		_ = packetConn.Close()
-		_ = scope.Close()
-		require.Equal(t, 1, registry.unregisterCalls)
+		require.Zero(t, registry.unregisterCalls)
+		rebound, err := net.ListenUDP("udp4", addr)
+		require.NoError(t, err)
+		defer rebound.Close()
+		replacement := newTestEBPFSelfBypassRegistry(true)
+		manager.registry = replacement
+		require.NoError(t, scope.Close())
+		require.NoError(t, scope.Close())
+		require.Equal(t, registry.registeredCookieList, registry.released)
+		require.Zero(t, replacement.unregisterCalls)
+		_, err = rebound.WriteToUDP([]byte("test"), addr)
+		require.NoError(t, err)
 	})
 
 	t.Run("scope_close_cleans_up_before_server_start", func(t *testing.T) {

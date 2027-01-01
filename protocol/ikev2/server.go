@@ -271,7 +271,7 @@ func (s *ServerEndpoint) listenUDP(scope *adapter.Scope, port uint16) (net.Packe
 		Network: []string{N.NetworkUDP},
 		Listen:  listenOptions,
 	})
-	packetConn, err := udpListener.ListenUDPForTransport(net.ListenConfig{}, nil)
+	packetConn, err := udpListener.ListenUDP()
 	if err != nil {
 		return nil, err
 	}
