@@ -65,6 +65,9 @@ func (r *NetworkManager) CloseUnclaimedEBPFSelfBypass() error {
 		return nil
 	}
 	tracker := r.ebpfSelfBypass.tracker.Swap(nil)
+	if tracker != nil {
+		r.ebpfSelfBypass.localSocketAssign.Store(false)
+	}
 	r.ebpfSelfBypass.access.Unlock()
 	if tracker == nil {
 		return nil
@@ -85,5 +88,11 @@ func (r *NetworkManager) EBPFLocalSocketAssign() bool {
 }
 
 func (r *NetworkManager) ClearEBPFSelfBypass(tracker *commonEBPF.SelfBypass) {
-	r.ebpfSelfBypass.tracker.CompareAndSwap(tracker, nil)
+	state := &r.ebpfSelfBypass
+	state.access.Lock()
+	defer state.access.Unlock()
+	if tracker != nil && state.tracker.CompareAndSwap(tracker, nil) {
+		state.claimed = false
+		state.localSocketAssign.Store(false)
+	}
 }
