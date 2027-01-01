@@ -6,6 +6,8 @@ import (
 	"container/heap"
 	"sync"
 	"time"
+
+	ebpfRuntime "github.com/CHIZI-0618/sing-ebpf/runtime"
 )
 
 type udpNATCleanupEntry struct {
@@ -43,6 +45,9 @@ func (q *udpNATCleanupQueue) addOrUpdate(entry *udpNATCleanupEntry, deadline tim
 	if entry.conn.isClosed() && deadline.After(time.Now()) {
 		deadline = time.Now()
 	}
+	// The worker may already be armed for an earlier deadline. A later
+	// head only causes an early recheck, never an early eviction.
+	wake := len(q.entries) == 0 || deadline.Before(q.entries[0].deadline)
 	entry.deadline = deadline
 	if entry.index == -1 {
 		heap.Push(&q.entries, entry)
@@ -50,7 +55,9 @@ func (q *udpNATCleanupQueue) addOrUpdate(entry *udpNATCleanupEntry, deadline tim
 		heap.Fix(&q.entries, entry.index)
 	}
 	q.access.Unlock()
-	q.notify()
+	if wake {
+		q.notify()
+	}
 }
 
 func (q *udpNATCleanupQueue) remove(entry *udpNATCleanupEntry) {
@@ -58,11 +65,14 @@ func (q *udpNATCleanupQueue) remove(entry *udpNATCleanupEntry) {
 		return
 	}
 	q.access.Lock()
+	disarm := entry.index != -1 && len(q.entries) == 1
 	if entry.index != -1 {
 		heap.Remove(&q.entries, entry.index)
 	}
 	q.access.Unlock()
-	q.notify()
+	if disarm {
+		q.notify()
+	}
 }
 
 func (q *udpNATCleanupQueue) next() (time.Time, bool) {
@@ -91,7 +101,6 @@ func (q *udpNATCleanupQueue) clear() {
 	clear(q.entries)
 	q.entries = nil
 	q.access.Unlock()
-	q.notify()
 }
 
 type udpNATCleanupHeap []*udpNATCleanupEntry
@@ -126,34 +135,21 @@ func (h *udpNATCleanupHeap) Pop() any {
 
 func (s *udpNATService) cleanupLoop() {
 	defer s.cleanupWait.Done()
-	timer := time.NewTimer(time.Hour)
-	stopUDPNATCleanupTimer(timer)
+	var timer ebpfRuntime.MaintenanceJob
 	defer timer.Stop()
 	for {
+		if deadline, ok := s.cleanup.next(); ok {
+			timer.Schedule(deadline)
+		} else {
+			timer.Stop()
+		}
 		select {
+		case <-s.cleanupDone:
+			return
 		case <-s.cleanup.wake:
-		default:
-		}
-		deadline, loaded := s.cleanup.next()
-		if !loaded {
-			select {
-			case <-s.cleanupDone:
-				return
-			case <-s.cleanup.wake:
-				continue
-			}
-		}
-		if delay := time.Until(deadline); delay > 0 {
-			timer.Reset(delay)
-			select {
-			case <-s.cleanupDone:
-				stopUDPNATCleanupTimer(timer)
-				return
-			case <-s.cleanup.wake:
-				stopUDPNATCleanupTimer(timer)
-				continue
-			case <-timer.C:
-			}
+			continue
+		case <-timer.Channel():
+			timer.Acknowledge()
 		}
 		for {
 			entry := s.cleanup.popDue(time.Now())
@@ -177,13 +173,4 @@ func (s *udpNATService) cleanupEntry(entry *udpNATCleanupEntry) {
 		return
 	}
 	s.cleanup.addOrUpdate(entry, lifetime)
-}
-
-func stopUDPNATCleanupTimer(timer *time.Timer) {
-	if !timer.Stop() {
-		select {
-		case <-timer.C:
-		default:
-		}
-	}
 }

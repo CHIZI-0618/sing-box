@@ -831,3 +831,37 @@ func TestUDPNATMemoryPressure(t *testing.T) {
 		t.Fatal("memory reservation survived drain")
 	}
 }
+
+func TestUDPNATCleanupWakeOnlyForEarlierDeadlineOrEmptyQueue(t *testing.T) {
+	s := newIdleUDPNATService(nil, nil, time.Minute)
+	defer s.Close()
+	q := s.cleanup
+	checkWake := func(want bool) {
+		t.Helper()
+		select {
+		case <-q.wake:
+			if !want {
+				t.Fatal("unnecessary wake")
+			}
+		default:
+			if want {
+				t.Fatal("missing wake")
+			}
+		}
+	}
+	a := &udpNATCleanupEntry{conn: new(udpNATConn), index: -1}
+	b := &udpNATCleanupEntry{conn: new(udpNATConn), index: -1}
+	first := time.Now().Add(time.Minute)
+	q.addOrUpdate(a, first)
+	checkWake(true)
+	q.addOrUpdate(b, first.Add(time.Minute))
+	checkWake(false)
+	q.addOrUpdate(b, first.Add(-time.Second))
+	checkWake(true)
+	q.addOrUpdate(b, first)
+	checkWake(false)
+	q.remove(a)
+	checkWake(false)
+	q.remove(b)
+	checkWake(true)
+}
