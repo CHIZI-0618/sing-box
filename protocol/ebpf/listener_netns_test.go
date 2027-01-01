@@ -147,7 +147,10 @@ func TestInternalListenerRegistrationOwnership(t *testing.T) {
 		if (partial && !errors.Is(err, syscall.ENOSPC)) || (!partial && err != nil) {
 			t.Fatal(err)
 		}
-		if err = listeners.close(); !errors.Is(err, registry.cleanupErr) {
+		if !partial {
+			err = listeners.close()
+		}
+		if !errors.Is(err, registry.cleanupErr) {
 			t.Fatalf("lost unregister error: %v", err)
 		}
 		if err = listeners.close(); err != nil {
@@ -160,5 +163,76 @@ func TestInternalListenerRegistrationOwnership(t *testing.T) {
 		} else if len(registry.removed) != 2 || registry.removed[0] != 12 || registry.removed[1] != 11 {
 			t.Fatalf("close %v", registry.removed)
 		}
+	}
+}
+
+func TestInternalListenerPortSelection(t *testing.T) {
+	filter := reservedPortFilter("12,40000-40003,40395\n")
+	if filter == nil || filter(13) || !filter(12) || !filter(40000) || !filter(40003) || filter(40004) || !filter(40395) || reservedPortFilter("") != nil || reservedPortFilter("100-90") != nil {
+		t.Fatal("reserved ports")
+	}
+	for _, tc := range []struct {
+		name                             string
+		reserved                         int
+		bindErr, registerErr, cleanupErr error
+		attempts                         int
+		success                          bool
+	}{
+		{"reserved", 1, nil, nil, nil, 2, true},
+		{"bounded", internalPortAttempts, nil, nil, nil, internalPortAttempts, false},
+		{"in use", 0, syscall.EADDRINUSE, nil, nil, 2, true},
+		{"permission", 0, syscall.EPERM, nil, nil, 1, false},
+		{"register", 0, nil, syscall.EADDRINUSE, nil, 1, false},
+		{"cleanup", 1, nil, nil, syscall.EIO, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var group internalListenerSet
+			defer group.close()
+			attempts, registered := 0, 0
+			var selected uint16
+			err := group.startWithFilter(true, true, true, true, func(network string, ipv6 bool, port uint16) *listener.Listener {
+				if port == 0 {
+					attempts++
+				} else if port != selected {
+					t.Fatalf("mixed ports %d and %d", selected, port)
+				}
+				addr := netip.MustParseAddr("127.0.0.1")
+				if ipv6 {
+					addr = netip.IPv6Loopback()
+				}
+				return listener.New(listener.Options{Context: t.Context(), Logger: log.NewNOPFactory().Logger(), Network: []string{network}, Listen: option.ListenOptions{Listen: common.Ptr(badoption.Addr(addr)), ListenPort: port}, DisablePacketOutput: true, DisableLog: true, DisableSelfBypass: true, SocketControl: func(string, string, syscall.RawConn) error {
+					if attempts == 1 && port != 0 {
+						return tc.bindErr
+					}
+					return nil
+				}})
+			}, func(port uint16) bool { selected = port; return attempts <= tc.reserved }, func(*listener.Listener) (func() error, error) {
+				if registered > 0 && tc.registerErr != nil {
+					return nil, tc.registerErr
+				}
+				registered++
+				return func() error { registered--; return tc.cleanupErr }, nil
+			})
+			if (err == nil) != tc.success || attempts != tc.attempts {
+				t.Fatalf("attempts=%d error=%v", attempts, err)
+			}
+			if tc.success {
+				if registered != 4 || group.selectedPort() != selected {
+					t.Fatalf("registered=%d port=%d", registered, group.selectedPort())
+				}
+				if err := group.close(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				for _, want := range []error{tc.bindErr, tc.registerErr, tc.cleanupErr} {
+					if want != nil && !errors.Is(err, want) {
+						t.Fatal(err)
+					}
+				}
+			}
+			if registered != 0 || !group.isClosed() || group.selectedPort() != 0 {
+				t.Fatalf("leaked listeners: %d", registered)
+			}
+		})
 	}
 }

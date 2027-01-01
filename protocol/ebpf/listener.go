@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -112,12 +114,60 @@ type internalListenerSet struct {
 	port       uint16
 }
 
+const internalPortAttempts = 4
+
+// Read in the host namespace. An Android delivery namespace can have an
+// empty reserved list even when explicit binds are restricted by the host.
+func reservedPortFilter(value string) func(uint16) bool {
+	ranges := strings.Split(strings.TrimSpace(value), ",")
+	for index, item := range ranges {
+		start, end, found := strings.Cut(item, "-")
+		if !found {
+			end = start
+		}
+		ranges[index] = start + ":" + end
+	}
+	ports, err := parsePortRanges("ip_local_reserved_ports", nil, ranges)
+	if err != nil {
+		return nil
+	}
+	return func(port uint16) bool {
+		for _, r := range ports {
+			if port < r.Start {
+				return false
+			}
+			if port <= r.End {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 func (s *internalListenerSet) start(
 	enableTCP bool,
 	enableUDP bool,
 	enableIPv4 bool,
 	enableIPv6 bool,
 	newListener func(network string, ipv6 bool, port uint16) *listener.Listener,
+	register ...func(*listener.Listener) (func() error, error),
+) error {
+	var reserved func(uint16) bool
+	if runtime.GOOS == "android" && (enableTCP && enableUDP || enableIPv4 && enableIPv6) {
+		if value, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_reserved_ports"); err == nil {
+			reserved = reservedPortFilter(string(value))
+		}
+	}
+	return s.startWithFilter(enableTCP, enableUDP, enableIPv4, enableIPv6, newListener, reserved, register...)
+}
+
+func (s *internalListenerSet) startWithFilter(
+	enableTCP bool,
+	enableUDP bool,
+	enableIPv4 bool,
+	enableIPv6 bool,
+	newListener func(network string, ipv6 bool, port uint16) *listener.Listener,
+	reserved func(uint16) bool,
 	register ...func(*listener.Listener) (func() error, error),
 ) error {
 	s.access.Lock()
@@ -147,55 +197,75 @@ func (s *internalListenerSet) start(
 			specs = append(specs, listenerSpec{N.NetworkUDP, true, &s.udp6})
 		}
 	}
-	for _, spec := range specs {
-		current := newListener(spec.network, spec.ipv6, s.port)
-		if err := current.Start(); err != nil {
-			return E.Errors(err, common.Close(current))
-		}
-		if len(register) > 0 && register[0] != nil {
-			unregister, err := register[0](current)
-			if err != nil {
-				return E.Errors(err, common.Close(current))
+	startGroup := func() (bool, error) {
+		for _, spec := range specs {
+			current := newListener(spec.network, spec.ipv6, s.port)
+			if err := current.Start(); err != nil {
+				closeErr := common.Close(current)
+				return closeErr == nil && s.port != 0 && errors.Is(err, syscall.EADDRINUSE), E.Errors(err, closeErr)
 			}
-			if unregister != nil {
-				s.unregister = append(s.unregister, unregister)
+			if len(register) > 0 && register[0] != nil {
+				unregister, err := register[0](current)
+				if err != nil {
+					return false, E.Errors(err, common.Close(current))
+				}
+				if unregister != nil {
+					s.unregister = append(s.unregister, unregister)
+				}
 			}
-		}
-		// Publish only a fully started and registered listener. On failure the
-		// caller can retry startup without retaining a closed listener slot.
-		*spec.target = current
-		if spec.network == N.NetworkUDP {
-			batchWriter, created := udpio.NewOOBPacketBatchWriter(current.UDPConn(), spec.ipv6)
-			if created {
-				if spec.ipv6 {
-					s.udp6Batch = batchWriter
+			// Publish only a fully started and registered listener. On failure the
+			// caller can retry startup without retaining a closed listener slot.
+			*spec.target = current
+			if spec.network == N.NetworkUDP {
+				batchWriter, created := udpio.NewOOBPacketBatchWriter(current.UDPConn(), spec.ipv6)
+				if created {
+					if spec.ipv6 {
+						s.udp6Batch = batchWriter
+					} else {
+						s.udp4Batch = batchWriter
+					}
+				}
+			}
+			if s.port == 0 {
+				var address net.Addr
+				if spec.network == N.NetworkTCP {
+					address = current.TCPListener().Addr()
 				} else {
-					s.udp4Batch = batchWriter
+					address = current.UDPConn().LocalAddr()
+				}
+				s.port = M.SocksaddrFromNet(address).Port
+				if s.port == 0 {
+					return false, E.New("internal eBPF listener selected an invalid port")
+				}
+				if reserved != nil && reserved(s.port) {
+					return true, E.New("internal eBPF listener selected reserved port ", s.port)
 				}
 			}
 		}
 		if s.port == 0 {
-			var address net.Addr
-			if spec.network == N.NetworkTCP {
-				address = current.TCPListener().Addr()
-			} else {
-				address = current.UDPConn().LocalAddr()
-			}
-			s.port = M.SocksaddrFromNet(address).Port
-			if s.port == 0 {
-				return E.New("internal eBPF listener selected an invalid port")
-			}
+			return false, E.New("internal eBPF listener has no enabled address family or protocol")
+		}
+		return false, nil
+	}
+	for attempt := 1; ; attempt++ {
+		retry, err := startGroup()
+		if err == nil {
+			return nil
+		}
+		closeErr := s.closeLocked()
+		if !retry || closeErr != nil || attempt == internalPortAttempts {
+			return E.Errors(err, closeErr)
 		}
 	}
-	if s.port == 0 {
-		return E.New("internal eBPF listener has no enabled address family or protocol")
-	}
-	return nil
 }
 
 func (s *internalListenerSet) close() error {
 	s.access.Lock()
 	defer s.access.Unlock()
+	return s.closeLocked()
+}
+
+func (s *internalListenerSet) closeLocked() error {
 	listeners := []*listener.Listener{s.tcp4, s.tcp6, s.udp4, s.udp6}
 	s.tcp4 = nil
 	s.tcp6 = nil
