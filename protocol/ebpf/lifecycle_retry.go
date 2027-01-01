@@ -38,7 +38,7 @@ func (i *Inbound) retainsResources() bool {
 	i.tcNamespaceAccess.RLock()
 	tcNamespace := i.tcNamespace
 	i.tcNamespaceAccess.RUnlock()
-	return i.tcBackend() != nil || i.cgroupBackendInstance() != nil || i.sharedRewriteInstance() != nil ||
+	return i.hasDataPlaneOwners() ||
 		tcNamespace != nil || i.localRoutes != nil || i.selfBypass != nil ||
 		i.processTracker != nil || i.processTrackerRollback != nil
 }

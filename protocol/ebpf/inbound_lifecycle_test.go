@@ -296,13 +296,13 @@ func TestInboundRetainsTCRuntimeAfterFailedClose(t *testing.T) {
 	if err := inbound.closeTCDataPlane(); err == nil {
 		t.Fatal("expected injected runtime close failure")
 	}
-	if inbound.tcDataPlane != runtime {
+	if inbound.tcDataPlane != runtime || !inbound.retainsResources() {
 		t.Fatal("inbound lost runtime needed for cleanup retry")
 	}
 	if err := inbound.closeTCDataPlane(); err != nil {
 		t.Fatalf("retry runtime close: %v", err)
 	}
-	if inbound.tcDataPlane != nil || !runtime.closed {
+	if inbound.tcDataPlane != nil || !runtime.closed || inbound.retainsResources() {
 		t.Fatal("inbound retained runtime after successful cleanup")
 	}
 }

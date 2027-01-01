@@ -60,26 +60,22 @@ func RegisterInbound(registry *inbound.Registry) {
 }
 
 type inboundResources struct {
-	cgroupBackend              *commonEBPF.CgroupBackend
-	localRoutes                *commonEBPF.LocalRouteSet
-	selfBypass                 *commonEBPF.SelfBypass
-	processTracker             processTrackerOwner
-	processOwners              atomic.Pointer[processTrackerOwner]
-	processTrackerRollback     processTrackerOwner
-	processInfoCache           *processInfoCache
-	listeners                  internalListenerSet
-	tcListeners                internalListenerSet
-	tcNamespace                *tcNamespace
-	tcNamespaceAccess          sync.RWMutex
-	udpNat                     *udpNATService
-	tcDataPlane                tcRuntime
-	pendingTCNetworkGeneration uint32
-	tcDataPlaneAccess          sync.RWMutex
-	cgroupBackendAccess        sync.RWMutex
-	sharedRewrite              *sharedRewrite
-	sharedRewriteAccess        sync.RWMutex
-	udpClientTable             udpClientTable
-	udpReplySockets            udpReplySocketPool
+	cgroupOwner
+	tcOwner
+	sharedOwner
+	localRoutes            *commonEBPF.LocalRouteSet
+	selfBypass             *commonEBPF.SelfBypass
+	processTracker         processTrackerOwner
+	processOwners          atomic.Pointer[processTrackerOwner]
+	processTrackerRollback processTrackerOwner
+	processInfoCache       *processInfoCache
+	listeners              internalListenerSet
+	tcListeners            internalListenerSet
+	tcNamespace            *tcNamespace
+	tcNamespaceAccess      sync.RWMutex
+	udpNat                 *udpNATService
+	udpClientTable         udpClientTable
+	udpReplySockets        udpReplySocketPool
 }
 
 type inboundWorkers struct {

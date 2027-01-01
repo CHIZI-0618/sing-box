@@ -43,18 +43,16 @@ func (i *Inbound) closeResources() error {
 	// Failed detaches retain their owner and dependencies for the next Close.
 	// In particular, removing redirect routes or self-bypass while a hook is
 	// still attached can redirect traffic into a dead path or capture ourselves.
-	if i.tcBackend() != nil || i.cgroupBackendInstance() != nil || i.sharedRewriteInstance() != nil {
+	if i.hasDataPlaneOwners() {
 		return E.Errors(monitorErr, sharedRewriteErr, disableErr, listenerErr, udpNATErr, udpReplySocketErr, dataPlaneErr, cgroupErr)
 	}
 	namespaceErr := error(nil)
-	if i.tcBackend() == nil {
-		i.tcNamespaceAccess.Lock()
-		if i.tcNamespace != nil {
-			namespaceErr = i.tcNamespace.Close()
-			i.tcNamespace = nil
-		}
-		i.tcNamespaceAccess.Unlock()
+	i.tcNamespaceAccess.Lock()
+	if i.tcNamespace != nil {
+		namespaceErr = i.tcNamespace.Close()
+		i.tcNamespace = nil
 	}
+	i.tcNamespaceAccess.Unlock()
 	routeErr := i.removeLocalRoutes()
 	selfBypassErr := error(nil)
 	if i.selfBypass != nil {
@@ -91,41 +89,6 @@ func (i *Inbound) stopInboundWorkers() error {
 	return monitorErr
 }
 
-func (i *Inbound) closeSharedRewriteOwner() error {
-	shared := i.takeSharedRewrite()
-	if shared == nil {
-		return nil
-	}
-	closeErr := shared.Close()
-	if !shared.IsClosed() {
-		i.setSharedRewrite(shared)
-		if closeErr == nil {
-			closeErr = E.New("shared packet-rewrite runtime remained open after close")
-		}
-	}
-	return closeErr
-}
-
-func (i *Inbound) closeCgroupBackendOwner() error {
-	backend := i.takeCgroupBackend()
-	if backend == nil {
-		return nil
-	}
-	i.stopCgroupRecoveryScheduler()
-	closeErr := backend.Close()
-	i.cgroupReleaseWait.Wait()
-	// A legacy cgroup attachment belongs to the cgroup rather than the program
-	// handle. Keep the backend owner when detach failed so a later Close can
-	// retry it instead of leaving an attached program with no owner.
-	if !backend.IsClosed() {
-		i.setCgroupBackend(backend)
-		if closeErr == nil {
-			closeErr = E.New("cgroup eBPF backend remained open after close")
-		}
-	}
-	return closeErr
-}
-
 func (i *Inbound) closeUDPResources() (listenerErr, udpNATErr, udpReplySocketErr error) {
 	listenerErr = i.closeListeners()
 	udpNATErr = i.udpNat.Close()
@@ -146,4 +109,9 @@ func closeProcessTrackerOwner(tracker processTrackerOwner) (processTrackerOwner,
 		closeErr = E.New("eBPF process tracker remained open after close")
 	}
 	return tracker, closeErr
+}
+
+// A partially detached TC runtime can still own links after its backend is gone.
+func (i *Inbound) hasDataPlaneOwners() bool {
+	return i.tcDataPlaneInstance() != nil || i.cgroupBackendInstance() != nil || i.sharedRewriteInstance() != nil
 }
