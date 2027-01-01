@@ -5,6 +5,7 @@ package ebpf
 import (
 	"context"
 	"runtime"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/common/pipe"
 )
 
 // Use a distinct flow per worker so profiles separate cache contention
@@ -120,5 +122,31 @@ func BenchmarkUDPNATCleanupQueue(b *testing.B) {
 		}
 		deadline = deadline.Add(time.Microsecond)
 		s.cleanup.addOrUpdate(entry, deadline)
+	}
+}
+
+// Keep the backing buffers out of the measurement. The result slices
+// belong to the caller, including for a one-datagram read.
+func BenchmarkUDPNATBatchRead(b *testing.B) {
+	for _, size := range []int{1, 8, 64} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			conn := &udpNATConn{service: new(udpNATService), readDeadline: pipe.MakeDeadline(), packetSignal: make(chan struct{}, 1)}
+			conn.InitializeReadWaiter(N.ReadWaitOptions{BatchSize: 64})
+			buffers := make([]*buf.Buffer, size)
+			destinations := make([]M.Socksaddr, size)
+			for j := range buffers {
+				buffers[j] = buf.As([]byte("data"))
+				destinations[j] = M.ParseSocksaddr("203.0.113.1:443")
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				conn.newPacketBufferBatch(buffers, destinations)
+				read, _, err := conn.WaitReadPackets()
+				if err != nil || len(read) != size {
+					b.Fatalf("read %d/%d packets: %v", len(read), size, err)
+				}
+				buf.ReleaseMulti(read)
+			}
+		})
 	}
 }

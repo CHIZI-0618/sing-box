@@ -34,7 +34,7 @@ func (c *udpNATConn) CreatePacketBatchReadWaiter() (N.PacketBatchReadWaiter, boo
 }
 
 func (c *udpNATConn) WaitReadPackets() ([]*buf.Buffer, []M.Socksaddr, error) {
-	buffer, destination, err := c.WaitReadPacket()
+	first, err := c.waitPacket(context.Background(), time.Time{})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -49,7 +49,7 @@ func (c *udpNATConn) WaitReadPackets() ([]*buf.Buffer, []M.Socksaddr, error) {
 	count := min(batchSize, 1+len(c.packetQueue)-c.packetHead)
 	buffers := make([]*buf.Buffer, 1, count)
 	destinations := make([]M.Socksaddr, 1, count)
-	buffers[0], destinations[0] = buffer, destination
+	buffers[0], destinations[0] = first.buffer, first.destination
 	for len(buffers) < count {
 		packet, loaded := c.dequeuePacketLocked()
 		if !loaded {
@@ -59,7 +59,7 @@ func (c *udpNATConn) WaitReadPackets() ([]*buf.Buffer, []M.Socksaddr, error) {
 		destinations = append(destinations, packet.destination)
 	}
 	c.packetAccess.Unlock()
-	for index := 1; index < len(buffers); index++ {
+	for index := range buffers {
 		buffers[index] = options.Copy(buffers[index])
 	}
 	return buffers, destinations, nil

@@ -865,3 +865,32 @@ func TestUDPNATCleanupWakeOnlyForEarlierDeadlineOrEmptyQueue(t *testing.T) {
 	q.remove(b)
 	checkWake(true)
 }
+
+func TestUDPNATQueueBatchRetention(t *testing.T) {
+	c := &udpNATConn{service: new(udpNATService), packetSignal: make(chan struct{}, 1)}
+	for _, size := range []int{1, udpNATRetainedQueueSlots, udpNATRetainedQueueSlots, udpNATRetainedQueueSlots + 1} {
+		buffers := make([]*buf.Buffer, size)
+		destinations := make([]M.Socksaddr, size)
+		for i := range buffers {
+			buffers[i] = buf.As([]byte{byte(i)})
+			destinations[i].Port = uint16(i + 1)
+		}
+		c.newPacketBufferBatch(buffers, destinations)
+		for i := range buffers {
+			packet, ok := c.dequeuePacketLocked()
+			if !ok || packet.buffer != buffers[i] || packet.destination != destinations[i] {
+				t.Fatalf("batch size %d lost or reordered packet %d", size, i)
+			}
+			packet.buffer.Release()
+		}
+		if c.queuedBytes != 0 || c.service.queuedBytes.Load() != 0 || c.service.queueDepth.Load() != 0 {
+			t.Fatal("drained batch retained a reservation")
+		}
+		if size == udpNATRetainedQueueSlots && cap(c.packetQueue) != size {
+			t.Fatal("full batch lost its reusable queue")
+		}
+		if cap(c.packetQueue) > udpNATRetainedQueueSlots {
+			t.Fatal("retained an oversized queue")
+		}
+	}
+}

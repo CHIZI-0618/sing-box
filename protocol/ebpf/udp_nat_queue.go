@@ -104,6 +104,12 @@ func (c *udpNATConn) newPacketBufferBatch(buffers []*buf.Buffer, destinations []
 		return
 	default:
 	}
+	// Growing a full batch one packet at a time can overshoot the
+	// retention limit and discard the queue on every drain. Size an
+	// empty queue for this batch without increasing the retained bound.
+	if n := len(buffers); n > 1 && n <= udpNATRetainedQueueSlots && len(c.packetQueue) == 0 && cap(c.packetQueue) < n {
+		c.packetQueue = make([]udpNATPacket, 0, n)
+	}
 	for index, buffer := range buffers {
 		c.enqueuePacketLocked(buffer, destinations[index])
 	}
