@@ -136,8 +136,20 @@ jobs:
             2>&1 | tee -a verifier.log
           go test -c -race -tags with_ebpf,ebpf_integration -o "$RUNNER_TEMP/ebpf.test" ./protocol/ebpf
           sudo env SING_EBPF_INTEGRATION=1 unshare -n "$RUNNER_TEMP/ebpf.test" \
-            -test.v -test.run '^TestTCUDP(BindingRepublication|NetworkHandover|ConnectedPortReuse)$' \
+            -test.v -test.run '^TestTCUDP(BindingRepublication|AliasHandover|NetworkHandover|ConnectedPortReuse)$' \
             2>&1 | tee -a verifier.log
+
+      - name: Sample process resolution and established UDP bindings
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -c -tags with_ebpf,ebpf_integration -o "$RUNNER_TEMP/ingress.test" ./protocol/ebpf
+          go test -tags with_ebpf -run '^$' -bench '^BenchmarkProcessPathResolution$' \
+            -count=8 -benchtime=200ms -benchmem ./common/process | tee -a verifier.log
+          sudo env SING_EBPF_INTEGRATION=1 unshare -n "$RUNNER_TEMP/ingress.test" \
+            -test.run '^$' -test.bench '^Benchmark(TCUDPPrepare|TCProcessInfo)$' \
+            -test.count=8 -test.benchtime=200ms -test.benchmem | tee -a verifier.log
 
       - name: Upload verifier log
         if: always()
