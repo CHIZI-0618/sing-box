@@ -3,6 +3,7 @@
 package ebpf
 
 import (
+	"errors"
 	"net/netip"
 	"sort"
 
@@ -116,6 +117,21 @@ var eBPFPrivateDestinationPrefixes = []netip.Prefix{
 }
 
 func (i *Inbound) compileActionPolicy() (commonEBPF.CompiledPolicy, error) {
+	compiled, err := i.compilePacketActions()
+	if !errors.Is(err, commonEBPF.ErrPolicyCapacity) {
+		return compiled, err
+	}
+	// Retry the complete explicit policy. Keeping later drops after losing
+	// an earlier pass would invert the route order.
+	i.preMatch = packetPolicy{}
+	compiled, err = i.compilePacketActions()
+	if err == nil && i.logger != nil {
+		i.logger.Warn("static eBPF route policy exceeds capacity, using normal routing")
+	}
+	return compiled, err
+}
+
+func (i *Inbound) compilePacketActions() (commonEBPF.CompiledPolicy, error) {
 	policy := commonEBPF.ActionPolicy{
 		Local: commonEBPF.ActionScope{
 			Default: commonEBPF.DecisionIntercept,
@@ -165,11 +181,18 @@ func (i *Inbound) compileActionPolicy() (commonEBPF.CompiledPolicy, error) {
 	sharedFakeIPv4, sharedFakeIPv6 := i.fakeIPPrefixesForScope(true)
 	appendDestinationPolicy(&policy.Shared, i.sharedBypassPrivate, i.sharedBypassPort, i.sharedDNSMode,
 		sharedFakeIPv4, sharedFakeIPv6, i.sharedBypassExclude, i.enableTCP, i.enableUDP)
+	// If an explicit dynamic set grows, we may need to withdraw route
+	// prefixes. Never install a later drop that depends on those passes.
+	allowDrop := func(state *bypassRuleSetState) bool {
+		return len(i.preMatch.destinations) == 0 || len(state.ruleSets) == len(state.routeSets)
+	}
+	i.localBypassRules.explicit = destinationPassDecisions(policy.Local.DestinationCIDR)
+	i.sharedBypassRules.explicit = destinationPassDecisions(policy.Shared.DestinationCIDR)
 	if i.dataPlanes.localEnabled() {
-		i.preMatch.apply(&policy.Local, false, i.localSocketAssignEnabled())
+		i.preMatch.apply(&policy.Local, false, i.localSocketAssignEnabled() && allowDrop(&i.localBypassRules))
 	}
 	if i.dataPlanes.sharedEnabled() {
-		i.preMatch.apply(&policy.Shared, true, true)
+		i.preMatch.apply(&policy.Shared, true, allowDrop(&i.sharedBypassRules))
 	}
 	i.localInitialDestinations = destinationPassDecisions(policy.Local.DestinationCIDR)
 	i.sharedInitialDestinations = destinationPassDecisions(policy.Shared.DestinationCIDR)
@@ -194,7 +217,7 @@ func (i *Inbound) fakeIPForceInterceptRequired(shared bool) bool {
 	if !i.fakeIPIPv4Prefix.IsValid() && !i.fakeIPIPv6Prefix.IsValid() {
 		return false
 	}
-	if i.fakeIPICMPReply || len(i.preMatch.destinations) > 0 || len(i.preMatch.ports) > 0 || shared && (len(i.preMatch.sources) > 0 || len(i.preMatch.sourceMAC) > 0) {
+	if i.fakeIPICMPReply || len(i.preMatch.sets) > 0 || len(i.preMatch.destinations) > 0 || len(i.preMatch.ports) > 0 || shared && (len(i.preMatch.sources) > 0 || len(i.preMatch.sourceMAC) > 0) {
 		return true
 	}
 	if shared {

@@ -3,8 +3,10 @@
 package ebpf
 
 import (
+	"errors"
 	"net/netip"
 	"reflect"
+	"slices"
 	"testing"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
@@ -471,5 +473,44 @@ func TestUpdateBypassRuleSetWakesTheSchedulerOnFailure(t *testing.T) {
 	case <-inbound.policyWake:
 	default:
 		t.Fatal("rule-set callback did not wake the policy worker")
+	}
+}
+
+func TestRoutePolicyCapacityFallback(t *testing.T) {
+	prefixes := make([]netip.Prefix, 65537)
+	for j := range prefixes {
+		prefixes[j] = netip.PrefixFrom(netip.AddrFrom4([4]byte{20, byte(j >> 15), byte(j >> 7), byte(j << 1)}), 32)
+	}
+	i := Inbound{dataPlanes: dataPlanePlan{local: dataPlaneSocketAssign}, localPolicy: localUIDPolicy{BypassPrivateAddress: true}, preMatch: packetPolicy{destinations: prefixes}}
+	if _, err := i.compileActionPolicy(); err != nil || len(i.preMatch.destinations) != 0 || len(i.localInitialDestinations) != len(eBPFPrivateDestinationPrefixes) {
+		t.Fatal("static fallback", err)
+	}
+	i.localBypassExclude = prefixes
+	if _, err := i.compileActionPolicy(); !errors.Is(err, commonEBPF.ErrPolicyCapacity) {
+		t.Fatal("explicit overflow", err)
+	}
+
+	// A shared backend may be dormant when a callback arrives.
+	state := &i.sharedBypassRules
+	state.needsRetry = true
+	state.generation = 3
+	state.explicit = bypassPolicyFor(t, netip.MustParsePrefix("10.0.0.0/8"))
+	i.preMatch.destinations = prefixes
+	i.sharedInitialDestinations = slices.Clone(state.explicit)
+	for _, p := range prefixes {
+		i.sharedInitialDestinations = append(i.sharedInitialDestinations, commonEBPF.CIDRDecision{Prefix: p, Action: commonEBPF.DecisionPass})
+	}
+	if err := i.refreshRuleSetsLocked(true, false); err != nil || state.needsRetry || state.appliedGeneration != 3 || !slices.Equal(state.policy, state.explicit) {
+		t.Fatal("dynamic fallback", err)
+	}
+	version := state.policyVersion
+	state.explicit = i.sharedInitialDestinations
+	state.generation++
+	if err := i.refreshRuleSetsLocked(true, false); !errors.Is(err, commonEBPF.ErrPolicyCapacity) {
+		t.Fatal(err)
+	}
+	confirmed, err := i.sharedStartingPolicy()
+	if err != nil || len(confirmed) != 1 || state.policyVersion != version || state.appliedGeneration != 3 {
+		t.Fatal("failed update published", err)
 	}
 }

@@ -87,15 +87,15 @@ func (i *Inbound) startInbound() error {
 	if !i.sharedRewriteEnabled() && len(i.sharedIncludeMAC)+len(i.sharedExcludeMAC) == 0 {
 		i.preMatch.sourceMAC = nil
 	}
+	compiledPolicy, err := i.compileActionPolicy()
+	if err != nil {
+		return E.Cause(err, "compile eBPF policy")
+	}
 	if i.dataPlanes.localEnabled() {
 		i.localBypassRules.addRouteSets(i.preMatch.sets)
 	}
 	if i.dataPlanes.sharedEnabled() {
 		i.sharedBypassRules.addRouteSets(i.preMatch.sets)
-	}
-	compiledPolicy, err := i.compileActionPolicy()
-	if err != nil {
-		return E.Cause(err, "compile eBPF policy")
 	}
 	i.compiledPolicy = compiledPolicy
 	if err := i.checkKernelCapabilities(); err != nil {

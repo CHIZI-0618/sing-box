@@ -4,6 +4,7 @@ package ebpf
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -21,6 +22,7 @@ import (
 // retry state. A failed apply never advances the confirmed policy.
 type bypassRuleSetState struct {
 	routeSets                                  []string
+	explicit                                   []commonEBPF.CIDRDecision
 	ruleSets                                   []adapter.RuleSet
 	callbacks                                  []*list.Element[adapter.RuleSetUpdateCallback]
 	started                                    bool
@@ -244,12 +246,13 @@ func (i *Inbound) refreshSharedBypassRuleSetsLocked(startup bool) error {
 }
 func (i *Inbound) refreshRuleSetsLocked(shared, startup bool) error {
 	state, name, initial := i.ruleSetScope(shared)
-	var builder netipx.IPSetBuilder
+	var explicit netipx.IPSetBuilder
+	var routes [][]netip.Prefix
 	for _, ruleSet := range state.ruleSets {
 		if slices.Contains(state.routeSets, ruleSet.Name()) {
 			if pure, ok := R.StaticDestinationPrefixes(ruleSet); ok {
-				addDynamicPrefixes(&builder, pure)
-			} else if startup {
+				routes = append(routes, pure)
+			} else if i.logger != nil {
 				i.logger.Debug("skip non-static route bypass rule-set: ", ruleSet.Name())
 			}
 			continue
@@ -259,16 +262,37 @@ func (i *Inbound) refreshRuleSetsLocked(shared, startup bool) error {
 			i.logger.Warn(name, ": no destination IP CIDR rules found in rule-set: ", ruleSet.Name())
 		}
 		for _, ipSet := range ipSets {
-			builder.AddSet(ipSet)
+			explicit.AddSet(ipSet)
 		}
 	}
-	policy, err := compileDestinationPassSet(&builder, initial)
+	// Capture explicit inputs once. Retrying must not mix two revisions of
+	// a file-backed set or discard user-configured passes.
+	builder := &explicit
+	optional := len(routes) != 0 || len(initial) > len(state.explicit) && len(i.preMatch.destinations) != 0
+	if optional {
+		builder = explicit.Clone()
+		for _, prefixes := range routes {
+			addDynamicPrefixes(builder, prefixes)
+		}
+	}
+	policy, err := compileDestinationPassSet(builder, initial)
 	if err != nil {
 		return err
 	}
-	if err := i.applyRuleSetPolicyLocked(shared, policy); err != nil {
+	err = i.applyRuleSetPolicyLocked(shared, policy)
+	if optional && errors.Is(err, commonEBPF.ErrPolicyCapacity) && !state.inconsistent {
+		policy, err = compileDestinationPassSet(&explicit, state.explicit)
+		if err == nil {
+			err = i.applyRuleSetPolicyLocked(shared, policy)
+		}
+		if err == nil && i.logger != nil {
+			i.logger.Warn(name, ": route prefixes exceed map capacity, using explicit bypass policy")
+		}
+	}
+	if err != nil {
 		return err
 	}
+	state.needsRetry = false
 	state.appliedGeneration = state.generation
 	return nil
 }
@@ -291,13 +315,25 @@ func (i *Inbound) applySharedBypassCIDRPolicyLocked(policy []commonEBPF.CIDRDeci
 }
 func (i *Inbound) applyRuleSetPolicyLocked(shared bool, policy []commonEBPF.CIDRDecision) error {
 	state, name, _ := i.ruleSetScope(shared)
+	var previous *[]commonEBPF.CIDRDecision
 	if shared {
-		// Publish before looking up backends: a backend currently being prepared
-		// starts from this policy and never needs to acquire bypassRuleSetAccess
-		// while reconciliation holds its own runtime lock.
-		i.sharedDestinationPolicy.Store(&policy)
+		// Publish before looking up backends so a concurrent prepare never
+		// needs to acquire bypassRuleSetAccess under its own runtime lock.
+		previous = i.sharedDestinationPolicy.Swap(&policy)
 	}
-	return i.applyRuleSetPolicyToBackends(state, name, policy, i.policyBackends(shared))
+	targets := i.policyBackends(shared)
+	var err error
+	if shared && len(targets) == 0 && len(policy) > 0 {
+		// A dormant shared backend must be able to start from this snapshot.
+		_, err = commonEBPF.CompileActionPolicy(commonEBPF.ActionPolicy{Shared: commonEBPF.ActionScope{DestinationCIDR: policy}})
+	}
+	if err == nil {
+		err = i.applyRuleSetPolicyToBackends(state, name, policy, targets)
+	}
+	if err != nil && shared {
+		i.sharedDestinationPolicy.Store(previous)
+	}
+	return err
 }
 
 func (i *Inbound) sharedStartingPolicy() ([]commonEBPF.CIDRDecision, error) {
