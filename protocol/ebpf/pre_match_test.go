@@ -12,6 +12,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	R "github.com/sagernet/sing-box/route/rule"
 	"github.com/sagernet/sing/common/json"
+	M "github.com/sagernet/sing/common/metadata"
 	"github.com/sagernet/sing/service"
 
 	"github.com/stretchr/testify/require"
@@ -203,6 +204,42 @@ func TestStaticPacketRuleSetWithdrawal(t *testing.T) {
 		} else {
 			require.Len(t, state.policy, 1)
 			require.Equal(t, snapshot.want, state.policy[0].Prefix.String())
+		}
+	}
+}
+
+func TestStaticPortPolicyMatchesOrderedRouter(t *testing.T) {
+	rules := packetTestRules(t, nil,
+		`{"inbound":"elsewhere","port":443,"action":"bypass"}`,
+		`{"network":"udp","port":443,"action":"reject","method":"drop"}`,
+		`{"port_range":["52:54","442:444"],"action":"bypass"}`)
+	var scope commonEBPF.ActionScope
+	compilePacketPolicy(rules, "in", true, true).apply(&scope, false, true)
+	for _, network := range []string{"tcp", "udp"} {
+		for _, port := range []uint16{51, 52, 53, 54, 55, 441, 442, 443, 444, 445} {
+			metadata := adapter.InboundContext{Inbound: "in", Network: network, Destination: M.Socksaddr{Addr: netip.MustParseAddr("203.0.113.1"), Port: port}}
+			var matched, drop bool
+			for _, rule := range rules {
+				if rule.Match(&metadata) {
+					matched = true
+					_, drop = rule.Action().(*R.RuleActionReject)
+					break
+				}
+			}
+			count := 0
+			for _, d := range scope.DestinationPort {
+				if d.Port != port || (d.Protocol == commonEBPF.ProtocolTCP) != (network == "tcp") {
+					continue
+				}
+				count++
+				require.Equal(t, drop, d.DropIfSelected, "%s/%d", network, port)
+			}
+			// Inbound DNS policy always handles port 53 first.
+			if matched && port != 53 {
+				require.Equal(t, 1, count, "%s/%d", network, port)
+			} else {
+				require.Zero(t, count, "%s/%d", network, port)
+			}
 		}
 	}
 }
