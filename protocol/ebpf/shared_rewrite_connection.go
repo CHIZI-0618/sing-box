@@ -195,10 +195,10 @@ func (w *sharedPacketWriter) WritePacketBatch(buffers []*buf.Buffer, destination
 	}
 	w.sharedRewrite.lifecycleAccess.RLock()
 	defer w.sharedRewrite.lifecycleAccess.RUnlock()
-	scratch := acquireUDPBatchMetadata(len(buffers))
-	defer releaseUDPBatchMetadata(scratch)
+	scratch := acquireUDPListenerBatch()
+	defer releaseUDPListenerBatch(scratch)
 	var rejected udpReplyRejected
-	kept := 0
+	client := M.SocksaddrFromNetIP(w.key.Source)
 	for index, destination := range destinations {
 		binding, err := w.ensureReplyBinding(destination.AddrPort())
 		if err != nil {
@@ -206,19 +206,9 @@ func (w *sharedPacketWriter) WritePacketBatch(buffers []*buf.Buffer, destination
 			rejected.reject(E.Cause(err, "recover missing shared-network UDP token for ", destination))
 			continue
 		}
-		buffers[kept] = buffers[index]
-		scratch.packetInfos[kept] = binding.packetInfo
-		scratch.sources[kept] = binding.address
-		kept++
+		scratch.add(buffers[index], binding.packetInfo, client, binding.address)
 	}
-	if kept == 0 {
-		return rejected.err()
-	}
-	clear(buffers[kept:])
-	return errors.Join(
-		w.sharedRewrite.listeners.writeUDPBatch(buffers[:kept], scratch.packetInfos[:kept], w.key.Source, scratch.sources[:kept]),
-		rejected.err(),
-	)
+	return w.sharedRewrite.listeners.writeUDPBatch(scratch, rejected)
 }
 
 func (w *sharedPacketWriter) ensureReplyBinding(destination netip.AddrPort) (sharedUDPRedirectBinding, error) {

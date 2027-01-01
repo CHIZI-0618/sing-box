@@ -353,30 +353,12 @@ func (s *internalListenerSet) writeUDP(payload, packetInfo []byte, client netip.
 	return udpio.DatagramWriteResult(err)
 }
 
-func (s *internalListenerSet) writeUDPBatch(
-	buffers []*buf.Buffer,
-	packetInfos [][]byte,
-	client netip.AddrPort,
-	sources []netip.Addr,
-) error {
-	if len(buffers) == 0 || len(buffers) != len(packetInfos) || len(buffers) != len(sources) {
-		buf.ReleaseMulti(buffers)
-		return E.New("invalid eBPF UDP OOB batch")
+func (s *internalListenerSet) writeUDPBatch(scratch *udpListenerBatchScratch, rejected udpReplyRejected) error {
+	if len(scratch.ipv4.buffers)+len(scratch.ipv6.buffers) == 0 {
+		return rejected.err()
 	}
 	s.access.RLock()
 	defer s.access.RUnlock()
-	scratch := acquireUDPListenerBatch()
-	defer releaseUDPListenerBatch(scratch)
-	clientDestination := M.SocksaddrFromNetIP(client)
-	for index, source := range sources {
-		group := &scratch.ipv4
-		if source.Is6() {
-			group = &scratch.ipv6
-		}
-		group.buffers = append(group.buffers, buffers[index])
-		group.packetInfos = append(group.packetInfos, packetInfos[index])
-		group.destinations = append(group.destinations, clientDestination)
-	}
 	writeGroup := func(group *udpListenerBatchGroup, current *listener.Listener, batchWriter udpio.OOBPacketBatchWriter) error {
 		if len(group.buffers) == 0 {
 			return nil
@@ -403,6 +385,7 @@ func (s *internalListenerSet) writeUDPBatch(
 	return errors.Join(
 		writeGroup(&scratch.ipv4, s.udp4, s.udp4Batch),
 		writeGroup(&scratch.ipv6, s.udp6, s.udp6Batch),
+		rejected.err(),
 	)
 }
 

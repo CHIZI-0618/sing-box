@@ -22,6 +22,7 @@ import (
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/sing/common/json/badoption"
+	M "github.com/sagernet/sing/common/metadata"
 
 	"golang.org/x/sys/unix"
 )
@@ -174,9 +175,12 @@ func TestInternalListenerSetWritesOOBBatch(t *testing.T) {
 		buf.As([]byte("first")).ToOwned(),
 		buf.As([]byte("second")).ToOwned(),
 	}
-	defer buf.ReleaseMulti(buffers)
-	packetInfos := [][]byte{sourcePacketInfo(sources[0]), sourcePacketInfo(sources[1])}
-	if err = listeners.writeUDPBatch(buffers, packetInfos, client, sources); err != nil {
+	scratch := acquireUDPListenerBatch()
+	defer releaseUDPListenerBatch(scratch)
+	for j, source := range sources {
+		scratch.add(buffers[j], sourcePacketInfo(source), M.SocksaddrFromNetIP(client), source)
+	}
+	if err = listeners.writeUDPBatch(scratch, udpReplyRejected{}); err != nil {
 		t.Fatal(err)
 	}
 	received := make(map[string]netip.Addr)

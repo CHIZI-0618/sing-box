@@ -42,8 +42,7 @@ func (w *udpNATBatchWriter) WritePacketBatch(buffers []*buf.Buffer, destinations
 	return w.conn.writeResult(w.writer.WritePacketBatch(buffers, destinations), len(buffers), true)
 }
 
-func (c *udpNATConn) writeResult(err error, packets int, batchFlag ...bool) error {
-	batch := len(batchFlag) > 0 && batchFlag[0]
+func (c *udpNATConn) writeResult(err error, packets int, batch bool) error {
 	c.service.writeCalls.Add(1)
 	c.service.writePackets.Add(uint64(packets))
 	if batch {
@@ -92,12 +91,13 @@ func (e *udpReplyRejected) err() error {
 	if e.packets == 0 {
 		return nil
 	}
-	return e
+	return &udpReplyRejected{packets: e.packets, cause: e.cause}
 }
 func rejectUDPReplies(rejected *udpReplyRejected, buffers []*buf.Buffer, err error) {
 	buf.ReleaseMulti(buffers)
-	for range buffers {
-		rejected.reject(err)
+	rejected.packets += len(buffers)
+	if rejected.cause == nil {
+		rejected.cause = err
 	}
 }
 

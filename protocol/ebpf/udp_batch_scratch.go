@@ -12,18 +12,7 @@ import (
 
 const udpBatchScratchRetainLimit = 256
 
-// udpBatchMetadataScratch holds the parallel metadata slices required by the
-// listener batch API. Writers may be called concurrently, so package pools are
-// used instead of mutable writer-owned state.
-type udpBatchMetadataScratch struct {
-	packetInfos [][]byte
-	sources     []netip.Addr
-}
-
-var udpBatchMetadataPool = sync.Pool{
-	New: func() any { return new(udpBatchMetadataScratch) },
-}
-
+// Each pooled group owns its buffers until the listener consumes them.
 type udpListenerBatchGroup struct {
 	buffers      []*buf.Buffer
 	packetInfos  [][]byte
@@ -43,65 +32,34 @@ func acquireUDPListenerBatch() *udpListenerBatchScratch {
 	return udpListenerBatchPool.Get().(*udpListenerBatchScratch)
 }
 
+func (s *udpListenerBatchScratch) add(buffer *buf.Buffer, packetInfo []byte, client M.Socksaddr, source netip.Addr) {
+	group := &s.ipv4
+	if source.Is6() {
+		group = &s.ipv6
+	}
+	group.buffers = append(group.buffers, buffer)
+	group.packetInfos = append(group.packetInfos, packetInfo)
+	group.destinations = append(group.destinations, client)
+}
+
+func resetUDPBatchSlice[T any](items []T) []T {
+	if cap(items) > udpBatchScratchRetainLimit {
+		return nil
+	}
+	clear(items)
+	return items[:0]
+}
+
 func releaseUDPListenerBatch(scratch *udpListenerBatchScratch) {
 	if scratch == nil {
 		return
 	}
 	for _, group := range []*udpListenerBatchGroup{&scratch.ipv4, &scratch.ipv6} {
-		clear(group.buffers)
-		clear(group.packetInfos)
-		clear(group.destinations)
-		if cap(group.buffers) > udpBatchScratchRetainLimit {
-			group.buffers = nil
-		} else {
-			group.buffers = group.buffers[:0]
-		}
-		if cap(group.packetInfos) > udpBatchScratchRetainLimit {
-			group.packetInfos = nil
-		} else {
-			group.packetInfos = group.packetInfos[:0]
-		}
-		if cap(group.destinations) > udpBatchScratchRetainLimit {
-			group.destinations = nil
-		} else {
-			group.destinations = group.destinations[:0]
-		}
+		group.buffers = resetUDPBatchSlice(group.buffers)
+		group.destinations = resetUDPBatchSlice(group.destinations)
+		group.packetInfos = resetUDPBatchSlice(group.packetInfos)
 	}
 	udpListenerBatchPool.Put(scratch)
-}
-
-func acquireUDPBatchMetadata(length int) *udpBatchMetadataScratch {
-	scratch := udpBatchMetadataPool.Get().(*udpBatchMetadataScratch)
-	if cap(scratch.packetInfos) < length {
-		scratch.packetInfos = make([][]byte, length)
-	} else {
-		scratch.packetInfos = scratch.packetInfos[:length]
-	}
-	if cap(scratch.sources) < length {
-		scratch.sources = make([]netip.Addr, length)
-	} else {
-		scratch.sources = scratch.sources[:length]
-	}
-	return scratch
-}
-
-func releaseUDPBatchMetadata(scratch *udpBatchMetadataScratch) {
-	if scratch == nil {
-		return
-	}
-	clear(scratch.packetInfos)
-	clear(scratch.sources)
-	if cap(scratch.packetInfos) > udpBatchScratchRetainLimit {
-		scratch.packetInfos = nil
-	} else {
-		scratch.packetInfos = scratch.packetInfos[:0]
-	}
-	if cap(scratch.sources) > udpBatchScratchRetainLimit {
-		scratch.sources = nil
-	} else {
-		scratch.sources = scratch.sources[:0]
-	}
-	udpBatchMetadataPool.Put(scratch)
 }
 
 type udpPacketGroup struct {
@@ -125,9 +83,9 @@ func acquireUDPPacketGroups() *udpPacketGroupScratch {
 	return udpPacketGroupPool.Get().(*udpPacketGroupScratch)
 }
 
-func (s *udpPacketGroupScratch) group(source netip.AddrPort) (*udpPacketGroup, bool) {
+func (s *udpPacketGroupScratch) group(source netip.AddrPort) *udpPacketGroup {
 	if index, loaded := s.indices[source]; loaded {
-		return &s.groups[index], false
+		return &s.groups[index]
 	}
 	index := len(s.groups)
 	if index < cap(s.groups) {
@@ -138,7 +96,7 @@ func (s *udpPacketGroupScratch) group(source netip.AddrPort) (*udpPacketGroup, b
 	group := &s.groups[index]
 	group.source = source
 	s.indices[source] = index
-	return group, true
+	return group
 }
 
 func releaseUDPPacketGroups(scratch *udpPacketGroupScratch) {
@@ -153,18 +111,9 @@ func releaseUDPPacketGroups(scratch *udpPacketGroupScratch) {
 	for index := range scratch.groups {
 		group := &scratch.groups[index]
 		group.source = netip.AddrPort{}
-		clear(group.buffers)
-		clear(group.destinations)
-		if cap(group.buffers) > udpBatchScratchRetainLimit {
-			group.buffers = nil
-		} else {
-			group.buffers = group.buffers[:0]
-		}
-		if cap(group.destinations) > udpBatchScratchRetainLimit {
-			group.destinations = nil
-		} else {
-			group.destinations = group.destinations[:0]
-		}
+		group.buffers = resetUDPBatchSlice(group.buffers)
+		group.destinations = resetUDPBatchSlice(group.destinations)
+
 	}
 	if cap(scratch.groups) > udpBatchScratchRetainLimit {
 		scratch.groups = nil

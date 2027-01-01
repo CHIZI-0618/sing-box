@@ -276,6 +276,6 @@ func BenchmarkUDPNATDownlinkActivity(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		_ = conn.writeResult(nil, 32)
+		_ = conn.writeResult(nil, 32, true)
 	}
 }

@@ -3,7 +3,6 @@
 package ebpf
 
 import (
-	"errors"
 	"net/netip"
 	"os"
 
@@ -63,10 +62,10 @@ func (w *cgroupPacketWriter) WritePacketBatch(buffers []*buf.Buffer, destination
 		buf.ReleaseMulti(buffers)
 		return os.ErrInvalid
 	}
-	scratch := acquireUDPBatchMetadata(len(buffers))
-	defer releaseUDPBatchMetadata(scratch)
+	scratch := acquireUDPListenerBatch()
+	defer releaseUDPListenerBatch(scratch)
 	var rejected udpReplyRejected
-	kept := 0
+	client := M.SocksaddrFromNetIP(w.key.Source)
 	for index, destination := range destinations {
 		binding, err := w.ensureReplyBinding(destination.AddrPort())
 		if err != nil {
@@ -74,19 +73,9 @@ func (w *cgroupPacketWriter) WritePacketBatch(buffers []*buf.Buffer, destination
 			rejected.reject(err)
 			continue
 		}
-		buffers[kept] = buffers[index]
-		scratch.packetInfos[kept] = binding.packetInfo
-		scratch.sources[kept] = binding.redirectAddress
-		kept++
+		scratch.add(buffers[index], binding.packetInfo, client, binding.redirectAddress)
 	}
-	if kept == 0 {
-		return rejected.err()
-	}
-	clear(buffers[kept:])
-	return errors.Join(
-		w.inbound.listeners.writeUDPBatch(buffers[:kept], scratch.packetInfos[:kept], w.key.Source, scratch.sources[:kept]),
-		rejected.err(),
-	)
+	return w.inbound.listeners.writeUDPBatch(scratch, rejected)
 }
 
 var _ N.PacketBatchWriter = (*cgroupPacketWriter)(nil)

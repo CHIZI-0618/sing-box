@@ -287,7 +287,7 @@ func (w *tcPacketWriter) WritePacketBatch(buffers []*buf.Buffer, destinations []
 	defer releaseUDPPacketGroups(scratch)
 	client := M.SocksaddrFromNetIP(w.key.Source)
 	for index, destination := range destinations {
-		group, _ := scratch.group(destination.AddrPort())
+		group := scratch.group(destination.AddrPort())
 		group.buffers = append(group.buffers, buffers[index])
 		group.destinations = append(group.destinations, client)
 	}
