@@ -110,7 +110,7 @@ func BenchmarkTCProcessInfo(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {
 			id++
-			c.store(processInfoCacheKey{processID: id}, info, nil, now.Add(time.Duration(id)*time.Millisecond))
+			c.storeLocked(processInfoCacheKey{processID: id}, info, nil, now.Add(time.Duration(id)*time.Millisecond))
 		}
 	})
 }

@@ -239,10 +239,7 @@ func (i *Inbound) startTCDataPlane(
 	}
 	if err != nil && i.processTracker != nil {
 		trackingErr := err
-		tracker := i.processTracker
-		i.setProcessTracker(nil)
-		tracker, closeErr := closeProcessTrackerOwner(tracker)
-		i.setProcessTracker(tracker)
+		closeErr := i.stopProcessTracker()
 		if i.processTracker != nil {
 			return nil, nil, E.Errors(trackingErr, E.Cause(closeErr, "cleanup eBPF process tracker"))
 		}
@@ -289,9 +286,6 @@ func (i *Inbound) startSharedRewriteDataPlane(sharedInterfaces []string, hostAdd
 	return shared.Start(sharedInterfaces, hostAddresses)
 }
 
-// logCgroupRuntime records only cgroup-specific state. Keeping this separate
-// from tc_runtime makes hybrid configurations readable and avoids repeating
-// the same fields for every attached TC interface.
 func (i *Inbound) startProcessTracker() error {
 	if !i.dataPlanes.localEnabled() || !i.router.NeedFindProcess() || i.usePlatformProcessFinder ||
 		i.processTracker != nil || i.processTrackerRollback != nil {
@@ -318,16 +312,11 @@ func (i *Inbound) startProcessTracker() error {
 	return nil
 }
 
-// setProcessTracker publishes the tracker to packet handlers before it is
-// available and withdraws it before closing, so concurrent owner lookups never
-// race a plain interface field against lifecycle teardown.
+// Publish one cache per successful attachment. A lookup already in flight
+// during shutdown cannot populate the cache of a subsequent tracker.
 func (i *Inbound) setProcessTracker(tracker processTrackerOwner) {
 	i.processTracker = tracker
-	if tracker == nil {
-		i.processOwners.Store(nil)
-		return
-	}
-	i.processOwners.Store(&tracker)
+	i.processOwners.Store(&processOwnerLookup{tracker: tracker, cache: newProcessInfoCache()})
 }
 
 func (i *Inbound) processTrackingMode() string {

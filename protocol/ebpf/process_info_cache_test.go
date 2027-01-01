@@ -17,13 +17,13 @@ func TestProcessInfoCacheLifetime(t *testing.T) {
 	now := time.Unix(100, 0)
 	key := processInfoCacheKey{processID: 42, userID: 1000}
 	info := &adapter.ConnectionOwner{ProcessID: 42, UserId: 1000, ProcessPaths: []string{"/bin/client"}, PackageNames: []string{"client"}}
-	cache.store(key, info, nil, now)
+	cache.storeLocked(key, info, nil, now)
 
-	loaded, err, ok := cache.load(key, now.Add(processInfoCacheLifetime/2))
+	loaded, err, ok := cache.loadLocked(key, now.Add(processInfoCacheLifetime/2))
 	if !ok || err != nil || loaded != info {
 		t.Fatalf("cache load = (%v, %v, %t), want stored process info", loaded, err, ok)
 	}
-	if _, _, ok = cache.load(key, now.Add(processInfoCacheLifetime)); ok {
+	if _, _, ok = cache.loadLocked(key, now.Add(processInfoCacheLifetime)); ok {
 		t.Fatal("expired process info remained cached")
 	}
 }
@@ -58,13 +58,13 @@ func TestProcessInfoNegativeCacheLifetime(t *testing.T) {
 	key := processInfoCacheKey{processID: 42, userID: 1000}
 	info := &adapter.ConnectionOwner{ProcessID: 42, UserId: 1000}
 	wantErr := errors.New("process exited")
-	cache.store(key, info, wantErr, now)
+	cache.storeLocked(key, info, wantErr, now)
 
-	loaded, err, ok := cache.load(key, now.Add(processInfoNegativeCacheLifetime/2))
+	loaded, err, ok := cache.loadLocked(key, now.Add(processInfoNegativeCacheLifetime/2))
 	if !ok || !errors.Is(err, wantErr) || loaded != info {
 		t.Fatalf("negative cache load = (%v, %v, %t), want stored partial process info and error", loaded, err, ok)
 	}
-	if _, _, ok = cache.load(key, now.Add(processInfoNegativeCacheLifetime)); ok {
+	if _, _, ok = cache.loadLocked(key, now.Add(processInfoNegativeCacheLifetime)); ok {
 		t.Fatal("expired negative process info remained cached")
 	}
 }
@@ -74,7 +74,7 @@ func TestProcessInfoCacheIsBounded(t *testing.T) {
 	now := time.Unix(100, 0)
 	info := &adapter.ConnectionOwner{ProcessPaths: []string{"/bin/client"}}
 	for processID := uint32(0); processID < processInfoCacheCapacity+32; processID++ {
-		cache.store(processInfoCacheKey{processID: processID}, info, nil, now)
+		cache.storeLocked(processInfoCacheKey{processID: processID}, info, nil, now)
 	}
 	cache.access.Lock()
 	size := len(cache.entries)
@@ -143,23 +143,23 @@ func TestProcessInfoCacheExpiryOrder(t *testing.T) {
 	negative := processInfoCacheKey{processID: 2}
 	replaced := processInfoCacheKey{processID: 3}
 	info := &adapter.ConnectionOwner{}
-	c.store(positive, info, nil, start)
-	c.store(replaced, info, errors.New("unavailable"), start)
-	c.store(negative, info, errors.New("unavailable"), start.Add(time.Millisecond))
-	c.store(replaced, info, nil, start.Add(2*time.Millisecond))
-	c.store(processInfoCacheKey{processID: 4}, info, nil, start.Add(processInfoNegativeCacheLifetime))
+	c.storeLocked(positive, info, nil, start)
+	c.storeLocked(replaced, info, errors.New("unavailable"), start)
+	c.storeLocked(negative, info, errors.New("unavailable"), start.Add(time.Millisecond))
+	c.storeLocked(replaced, info, nil, start.Add(2*time.Millisecond))
+	c.storeLocked(processInfoCacheKey{processID: 4}, info, nil, start.Add(processInfoNegativeCacheLifetime))
 	if len(c.entries) != 4 {
 		t.Fatal("entry removed at superseded deadline")
 	}
-	c.store(processInfoCacheKey{processID: 5}, info, nil, start.Add(processInfoNegativeCacheLifetime+time.Millisecond))
+	c.storeLocked(processInfoCacheKey{processID: 5}, info, nil, start.Add(processInfoNegativeCacheLifetime+time.Millisecond))
 	if _, ok := c.entries[negative]; ok || len(c.entries) != 4 {
 		t.Fatal("negative cache deadline missed")
 	}
-	c.store(processInfoCacheKey{processID: 6}, info, nil, start.Add(processInfoCacheLifetime))
+	c.storeLocked(processInfoCacheKey{processID: 6}, info, nil, start.Add(processInfoCacheLifetime))
 	if _, ok := c.entries[positive]; ok {
 		t.Fatal("positive cache deadline missed")
 	}
-	if got, err, ok := c.load(replaced, start.Add(processInfoCacheLifetime)); !ok || err != nil || got != info {
+	if got, err, ok := c.loadLocked(replaced, start.Add(processInfoCacheLifetime)); !ok || err != nil || got != info {
 		t.Fatal("replacement expired early")
 	}
 }
@@ -170,10 +170,10 @@ func TestProcessCachePIDReuse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cache := newProcessInfoCache()
 		key := processInfoCacheKey{processID: 123, userID: 1000}
-		cache.store(key, &adapter.ConnectionOwner{ProcessPaths: []string{"/old"}}, nil, time.Now())
+		cache.storeLocked(key, &adapter.ConnectionOwner{ProcessPaths: []string{"/old"}}, nil, time.Now())
 		reused := key
 		reused.userID++
-		if _, _, hit := cache.load(reused, time.Now()); hit {
+		if _, _, hit := cache.loadLocked(reused, time.Now()); hit {
 			t.Fatal("PID reuse crossed a UID boundary")
 		}
 		time.Sleep(processInfoCacheLifetime)

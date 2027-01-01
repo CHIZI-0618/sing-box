@@ -123,19 +123,27 @@ func (t *retryProcessTrackerOwner) Close() error {
 
 func TestCloseProcessTrackerOwnerRetainsFailedCleanup(t *testing.T) {
 	tracker := &retryProcessTrackerOwner{}
-	retained, err := closeProcessTrackerOwner(tracker)
+	var i Inbound
+	i.setProcessTracker(tracker)
+	first := i.processOwners.Load()
+	err := i.stopProcessTracker()
 	if err == nil {
 		t.Fatal("expected injected process tracker close failure")
 	}
-	if retained != tracker {
+	if i.processTracker != tracker || i.processOwners.Load() != nil {
 		t.Fatal("process tracker owner was discarded after a failed close")
 	}
-	retained, err = closeProcessTrackerOwner(retained)
+	err = i.stopProcessTracker()
 	if err != nil {
 		t.Fatalf("retry process tracker close: %v", err)
 	}
-	if retained != nil || !tracker.closed {
+	if i.processTracker != nil || !tracker.closed {
 		t.Fatal("process tracker owner remained retained after cleanup succeeded")
+	}
+	i.setProcessTracker(&retryProcessTrackerOwner{})
+	second := i.processOwners.Load()
+	if first == nil || second == nil || first.cache == nil || second.cache == nil || first.cache == second.cache {
+		t.Fatal("tracker restart reused a stale owner cache")
 	}
 }
 

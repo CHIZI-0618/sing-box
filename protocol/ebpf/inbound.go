@@ -60,6 +60,11 @@ func RegisterInbound(registry *inbound.Registry) {
 	inbound.Register[option.EBPFInboundOptions](registry, C.TypeEBPF, NewInbound)
 }
 
+type processOwnerLookup struct {
+	tracker processTrackerOwner
+	cache   *processInfoCache
+}
+
 type inboundResources struct {
 	cgroupOwner
 	tcOwner
@@ -67,9 +72,8 @@ type inboundResources struct {
 	localRoutes            *commonEBPF.LocalRouteSet
 	selfBypass             *commonEBPF.SelfBypass
 	processTracker         processTrackerOwner
-	processOwners          atomic.Pointer[processTrackerOwner]
+	processOwners          atomic.Pointer[processOwnerLookup]
 	processTrackerRollback processTrackerOwner
-	processInfoCache       *processInfoCache
 	listeners              internalListenerSet
 	tcListeners            internalListenerSet
 	tcNamespace            *tcNamespace
@@ -298,8 +302,7 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 		}(),
 		dataPlanes: selection,
 		inboundResources: inboundResources{
-			selfBypass:       selfBypass,
-			processInfoCache: newProcessInfoCache(),
+			selfBypass: selfBypass,
 		},
 		enableTCP:           enableTCP,
 		enableUDP:           enableUDP,

@@ -140,8 +140,8 @@ func (i *Inbound) lookupProcessInfo(socketCookie uint64) *adapter.ConnectionOwne
 	if socketCookie == 0 {
 		return nil
 	}
-	tracker := i.processOwners.Load()
-	if tracker == nil {
+	lookup := i.processOwners.Load()
+	if lookup == nil {
 		return nil
 	}
 	// Rule-set updates can change the level while the inbound is running.
@@ -152,7 +152,7 @@ func (i *Inbound) lookupProcessInfo(socketCookie uint64) *adapter.ConnectionOwne
 			return nil
 		}
 	}
-	owner, err := (*tracker).LookupOwner(socketCookie)
+	owner, err := lookup.tracker.LookupOwner(socketCookie)
 	if err != nil {
 		i.logger.Trace("lookup eBPF socket process owner: ", err)
 		return nil
@@ -163,7 +163,7 @@ func (i *Inbound) lookupProcessInfo(socketCookie uint64) *adapter.ConnectionOwne
 		return nil
 	}
 	cacheKey := processInfoCacheKey{processID: owner.ProcessID, userID: owner.UserID, level: level}
-	processInfo, pathErr, resolved := i.processInfoCache.loadOrResolve(cacheKey, func() (*adapter.ConnectionOwner, error) {
+	processInfo, pathErr, resolved := lookup.cache.loadOrResolve(cacheKey, func() (*adapter.ConnectionOwner, error) {
 		return process.FindProcessInfoByPID(
 			owner.ProcessID,
 			owner.UserID,

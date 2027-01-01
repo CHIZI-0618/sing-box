@@ -64,13 +64,7 @@ func (i *Inbound) closeResources() error {
 			selfBypassErr = E.New("eBPF self-bypass remained open after close")
 		}
 	}
-	processTrackerErr := error(nil)
-	if i.processTracker != nil {
-		tracker := i.processTracker
-		i.setProcessTracker(nil)
-		tracker, processTrackerErr = closeProcessTrackerOwner(tracker)
-		i.setProcessTracker(tracker)
-	}
+	processTrackerErr := i.stopProcessTracker()
 	processTrackerRollbackErr := error(nil)
 	if i.processTrackerRollback != nil {
 		i.processTrackerRollback, processTrackerRollbackErr = closeProcessTrackerOwner(i.processTrackerRollback)
@@ -91,6 +85,14 @@ func (i *Inbound) closeUDPResources() (listenerErr, udpNATErr, udpReplySocketErr
 	i.udpReplySockets.stopSweeper()
 	udpReplySocketErr = i.udpReplySockets.close()
 	return
+}
+
+func (i *Inbound) stopProcessTracker() error {
+	// Keep a failed close available for cleanup retries only.
+	i.processOwners.Store(nil)
+	var err error
+	i.processTracker, err = closeProcessTrackerOwner(i.processTracker)
+	return err
 }
 
 func closeProcessTrackerOwner(tracker processTrackerOwner) (processTrackerOwner, error) {

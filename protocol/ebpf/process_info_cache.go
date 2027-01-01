@@ -47,15 +47,6 @@ func newProcessInfoCache() *processInfoCache {
 	}
 }
 
-func (c *processInfoCache) load(key processInfoCacheKey, now time.Time) (*adapter.ConnectionOwner, error, bool) {
-	if c == nil {
-		return nil, nil, false
-	}
-	c.access.Lock()
-	defer c.access.Unlock()
-	return c.loadLocked(key, now)
-}
-
 func (c *processInfoCache) loadLocked(key processInfoCacheKey, now time.Time) (*adapter.ConnectionOwner, error, bool) {
 	entry, loaded := c.entries[key]
 	if !loaded {
@@ -66,15 +57,6 @@ func (c *processInfoCache) loadLocked(key processInfoCacheKey, now time.Time) (*
 		return nil, nil, false
 	}
 	return entry.info, entry.err, true
-}
-
-func (c *processInfoCache) store(key processInfoCacheKey, info *adapter.ConnectionOwner, err error, now time.Time) {
-	if c == nil {
-		return
-	}
-	c.access.Lock()
-	defer c.access.Unlock()
-	c.storeLocked(key, info, err, now)
 }
 
 func (c *processInfoCache) storeLocked(key processInfoCacheKey, info *adapter.ConnectionOwner, err error, now time.Time) {
@@ -117,10 +99,6 @@ func (c *processInfoCache) loadOrResolve(
 	key processInfoCacheKey,
 	resolve func() (*adapter.ConnectionOwner, error),
 ) (*adapter.ConnectionOwner, error, bool) {
-	if c == nil {
-		info, err := resolve()
-		return info, err, true
-	}
 	for {
 		now := time.Now()
 		c.access.Lock()

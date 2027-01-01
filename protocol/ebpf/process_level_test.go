@@ -37,7 +37,6 @@ func TestProcessLookupFollowsRuleLevel(t *testing.T) {
 	router := &processLevelRouter{level: process.FindLevelOwner}
 	tracker := &processLevelTracker{owner: commonEBPF.ProcessSocketOwner{ProcessID: uint32(os.Getpid()), UserID: uint32(os.Getuid())}}
 	i := &Inbound{router: router, networkManager: &testNetworkManager{}}
-	i.processInfoCache = newProcessInfoCache()
 	i.setProcessTracker(tracker)
 	owner := i.lookupProcessInfo(1)
 	if owner == nil || owner.ProcessID != tracker.owner.ProcessID || len(owner.ProcessPaths) != 0 {
