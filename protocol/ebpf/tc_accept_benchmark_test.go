@@ -59,8 +59,16 @@ func BenchmarkTCMaintenanceWake(b *testing.B) {
 func BenchmarkTCProcessInfo(b *testing.B) {
 	key := processInfoCacheKey{processID: uint32(os.Getpid()), userID: uint32(os.Getuid())}
 	resolve := func() (*adapter.ConnectionOwner, error) {
-		return process.FindProcessInfoByPID(key.processID, key.userID, nil)
+		return process.FindProcessInfoByPID(key.processID, key.userID, nil, process.FindLevelPath)
 	}
+	b.Run("owner", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := process.FindProcessInfoByPID(key.processID, key.userID, nil, process.FindLevelOwner); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 	b.Run("procfs", func(b *testing.B) {
 		b.ReportAllocs()
 		for b.Loop() {

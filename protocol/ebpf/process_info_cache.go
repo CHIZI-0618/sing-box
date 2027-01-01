@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/process"
 )
 
 // eBPF process tracking gives us a stable process identity for a socket. The
@@ -23,6 +24,7 @@ const (
 type processInfoCacheKey struct {
 	processID uint32
 	userID    uint32
+	level     process.FindLevel
 }
 
 type processInfoCacheEntry struct {

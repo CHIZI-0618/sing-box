@@ -148,6 +148,14 @@ func (i *Inbound) lookupProcessInfo(socketCookie uint64) *adapter.ConnectionOwne
 	if tracker == nil {
 		return nil
 	}
+	// Rule-set updates can change the level while the inbound is running.
+	level := process.FindLevelPath
+	if router, ok := i.router.(interface{ FindProcessLevel() process.FindLevel }); ok {
+		level = router.FindProcessLevel()
+		if level == process.FindLevelNone {
+			return nil
+		}
+	}
 	owner, err := (*tracker).LookupOwner(socketCookie)
 	if err != nil {
 		i.logger.Trace("lookup eBPF socket process owner: ", err)
@@ -155,15 +163,16 @@ func (i *Inbound) lookupProcessInfo(socketCookie uint64) *adapter.ConnectionOwne
 	}
 	// Leave path resolution to the router when the kernel TGID is
 	// outside the local PID namespace.
-	if owner.ProcessID == 0 {
+	if owner.ProcessID == 0 && level >= process.FindLevelPath {
 		return nil
 	}
-	cacheKey := processInfoCacheKey{processID: owner.ProcessID, userID: owner.UserID}
+	cacheKey := processInfoCacheKey{processID: owner.ProcessID, userID: owner.UserID, level: level}
 	processInfo, pathErr, resolved := i.processInfoCache.loadOrResolve(cacheKey, func() (*adapter.ConnectionOwner, error) {
 		return process.FindProcessInfoByPID(
 			owner.ProcessID,
 			owner.UserID,
 			i.networkManager.PackageManager(),
+			level,
 		)
 	})
 	if resolved && pathErr != nil {

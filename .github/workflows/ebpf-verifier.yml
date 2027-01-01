@@ -42,6 +42,7 @@ on:
       - 'release/ebpf-systemd.sh'
       - 'route/rule/static_packet*.go'
       - 'route/network*.go'
+      - 'route/process*.go'
       - 'route/packet_sniff_test.go'
       - 'route/route.go'
       - 'service/derp/service*.go'
