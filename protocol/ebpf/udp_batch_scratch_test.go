@@ -46,3 +46,22 @@ func BenchmarkUDPListenerBatchScratch(b *testing.B) {
 		releaseUDPListenerBatch(scratch)
 	}
 }
+
+func TestUDPPacketGroupsKeepFirstSourceUnindexed(t *testing.T) {
+	scratch := acquireUDPPacketGroups()
+	defer releaseUDPPacketGroups(scratch)
+	sources := []netip.AddrPort{
+		netip.MustParseAddrPort("192.0.2.1:443"),
+		netip.MustParseAddrPort("[2001:db8::1]:443"),
+		netip.MustParseAddrPort("192.0.2.1:53"),
+	}
+	for _, index := range []int{0, 0, 1, 0, 2, 2, 1, 0} {
+		group := scratch.group(sources[index])
+		if group != &scratch.groups[index] || group.source != sources[index] {
+			t.Fatalf("source %d grouped out of order", index)
+		}
+		if len(scratch.indices) != len(scratch.groups)-1 {
+			t.Fatal("expected only additional sources in the index")
+		}
+	}
+}

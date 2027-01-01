@@ -84,10 +84,17 @@ func acquireUDPPacketGroups() *udpPacketGroupScratch {
 }
 
 func (s *udpPacketGroupScratch) group(source netip.AddrPort) *udpPacketGroup {
-	if index, loaded := s.indices[source]; loaded {
-		return &s.groups[index]
-	}
+	// A single reply source needs no map. Keep only the additional
+	// sources in the index, in order of first appearance.
 	index := len(s.groups)
+	if index != 0 && s.groups[0].source == source {
+		return &s.groups[0]
+	}
+	if index > 1 {
+		if existing, loaded := s.indices[source]; loaded {
+			return &s.groups[existing]
+		}
+	}
 	if index < cap(s.groups) {
 		s.groups = s.groups[:index+1]
 	} else {
@@ -95,7 +102,9 @@ func (s *udpPacketGroupScratch) group(source netip.AddrPort) *udpPacketGroup {
 	}
 	group := &s.groups[index]
 	group.source = source
-	s.indices[source] = index
+	if index != 0 {
+		s.indices[source] = index
+	}
 	return group
 }
 
