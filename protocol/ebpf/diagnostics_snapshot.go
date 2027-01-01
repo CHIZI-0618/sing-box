@@ -218,37 +218,34 @@ func (i *Inbound) diagnosticsLocked() EBPFDiagnostics {
 		diagnostics.TC.LastReconcileAt = &reconcileAt
 	}
 	diagnostics.TC.NetworkGeneration = runtime.networkGeneration
-	diagnostics.TC.Assignment.Scanned = i.tcAssignmentSweepScanned.Load()
-	diagnostics.TC.Assignment.Removed = i.tcAssignmentSweepRemoved.Load()
-	diagnostics.TC.Assignment.Missing = i.tcAssignmentSweepMissing.Load()
-	diagnostics.TC.Assignment.Superseded = i.tcAssignmentSweepSuperseded.Load()
-	diagnostics.TC.Assignment.InFlight = i.tcAssignmentSweepInFlight.Load()
-	diagnostics.TC.Assignment.Complete = i.tcAssignmentSweepComplete.Load()
-	diagnostics.TC.Assignment.Entries = i.tcAssignmentSweepEntries.Load()
-	diagnostics.TC.Returns.Entries = i.tcReturnSweepEntries.Load()
-	diagnostics.TC.Assignment.SampledPeak = i.tcAssignmentSampledPeak.Load()
-	diagnostics.TC.Returns.SampledPeak = i.tcReturnSampledPeak.Load()
-	diagnostics.TC.Returns.Capacity = i.tcReturnSweepCapacity.Load()
-	diagnostics.TC.Returns.Scanned = i.tcReturnSweepScanned.Load()
-	diagnostics.TC.Returns.Removed = i.tcReturnSweepRemoved.Load()
-	diagnostics.TC.Assignment.UsageKnown = i.tcAssignmentSweepUsageKnown.Load()
-	diagnostics.TC.Returns.UsageKnown = i.tcReturnSweepUsageKnown.Load()
-	diagnostics.TC.Assignment.FailureMap, _ = i.tcAssignmentSweepFailureMap.Load().(string)
-	diagnostics.TC.Assignment.Capacity = i.tcAssignmentSweepCapacity.Load()
-	diagnostics.TC.Assignment.Pressure = i.tcAssignmentSweepPressure.Load()
-	diagnostics.TC.Assignment.Runs = i.tcAssignmentSweepRuns.Load()
-	diagnostics.TC.Assignment.Partial = i.tcAssignmentSweepPartial.Load()
-	if failure, ok := i.tcAssignmentSweepFailure.Load().(string); ok {
-		diagnostics.TC.Assignment.Failure = failure
+	stats := i.flowMaintenance.Stats()
+	diagnostics.TC.Assignment.Scanned = stats.Scanned
+	diagnostics.TC.Assignment.Removed = stats.Removed
+	diagnostics.TC.Assignment.Missing = stats.Missing
+	diagnostics.TC.Assignment.Superseded = stats.Superseded
+	diagnostics.TC.Assignment.InFlight = stats.InFlight
+	diagnostics.TC.Assignment.Complete = stats.Complete
+	diagnostics.TC.Assignment.Entries = uint64(stats.Usage.Entries)
+	diagnostics.TC.Assignment.SampledPeak = uint64(stats.SampledPeak)
+	diagnostics.TC.Assignment.UsageKnown = stats.UsageKnown
+	diagnostics.TC.Assignment.FailureMap = stats.FailureMap
+	diagnostics.TC.Assignment.Capacity = uint64(stats.Usage.Capacity)
+	diagnostics.TC.Assignment.Pressure = stats.Pressure
+	diagnostics.TC.Assignment.Runs = stats.Runs
+	diagnostics.TC.Assignment.Partial = stats.Partial
+	diagnostics.TC.Assignment.Failure = stats.Failure
+	if at := stats.LastAt; !at.IsZero() {
+		diagnostics.TC.Assignment.LastAt = &at
 	}
-	if at := i.tcAssignmentSweepLastAt.Load(); at != 0 {
-		t := time.Unix(0, at)
-		diagnostics.TC.Assignment.LastAt = &t
+	if at := stats.PartialAt; !at.IsZero() {
+		diagnostics.TC.Assignment.PartialAt = &at
 	}
-	if at := i.tcAssignmentSweepPartialAt.Load(); at != 0 {
-		t := time.Unix(0, at)
-		diagnostics.TC.Assignment.PartialAt = &t
-	}
+	diagnostics.TC.Returns.Entries = uint64(stats.ReturnUsage.Entries)
+	diagnostics.TC.Returns.SampledPeak = uint64(stats.ReturnSampledPeak)
+	diagnostics.TC.Returns.Capacity = uint64(stats.ReturnUsage.Capacity)
+	diagnostics.TC.Returns.Scanned = stats.ReturnScanned
+	diagnostics.TC.Returns.Removed = stats.ReturnRemoved
+	diagnostics.TC.Returns.UsageKnown = stats.ReturnUsageKnown
 	diagnostics.Recovery.CgroupQueueOverflows = i.cgroupRecoveryQueueOverflows.Load()
 	if at := i.cgroupRecoveryQueueOverflowAt.Load(); at != 0 {
 		t := time.Unix(0, at)

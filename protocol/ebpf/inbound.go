@@ -107,30 +107,7 @@ type inboundDiagnostics struct {
 	interfaceWarnings             interfaceWarningLimiters
 	diagnostics                   tcOutcomeHistory
 	counters                      ebpfCounters
-	tcReturnSweepEntries          atomic.Uint64
-	tcAssignmentSampledPeak       atomic.Uint64
-	tcReturnSampledPeak           atomic.Uint64
-	tcReturnSweepCapacity         atomic.Uint64
-	tcReturnSweepScanned          atomic.Uint64
-	tcReturnSweepRemoved          atomic.Uint64
-	tcAssignmentSweepUsageKnown   atomic.Bool
-	tcReturnSweepUsageKnown       atomic.Bool
-	tcAssignmentSweepFailureMap   atomic.Value
-	tcAssignmentSweepScanned      atomic.Uint64
-	tcAssignmentSweepRemoved      atomic.Uint64
-	tcAssignmentSweepMissing      atomic.Uint64
-	tcAssignmentSweepSuperseded   atomic.Uint64
-	tcAssignmentSweepInFlight     atomic.Uint64
-	tcAssignmentSweepComplete     atomic.Bool
-	tcAssignmentSweepEntries      atomic.Uint64
-	tcAssignmentSweepCapacity     atomic.Uint64
-	tcAssignmentSweepPressure     atomic.Bool
-	tcAssignmentPressureRounds    atomic.Uint32
-	tcAssignmentSweepRuns         atomic.Uint64
-	tcAssignmentSweepPartial      atomic.Uint64
-	tcAssignmentSweepFailure      atomic.Value
-	tcAssignmentSweepLastAt       atomic.Int64
-	tcAssignmentSweepPartialAt    atomic.Int64
+	flowMaintenance               ebpfRuntime.FlowMaintenance
 	cgroupRecoveryQueueOverflows  atomic.Uint64
 	cgroupRecoveryQueueOverflowAt atomic.Int64
 	// diagnosticsAPICache is request-driven only. API polling can be frequent,
@@ -366,7 +343,6 @@ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLo
 	if inbound.tcPriority == 0 {
 		inbound.tcPriority = defaultTCPriority
 	}
-	inbound.tcAssignmentSweepFailure.Store("")
 	if dnsTransportManager := service.FromContext[adapter.DNSTransportManager](ctx); dnsTransportManager != nil {
 		if fakeIPTransport := dnsTransportManager.FakeIP(); fakeIPTransport != nil {
 			if rangeProvider, loaded := fakeIPTransport.Store().(fakeIPRangeProvider); loaded {

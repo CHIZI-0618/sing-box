@@ -7,22 +7,11 @@ import (
 	"net/netip"
 	"runtime"
 	"sync"
-	"time"
 
 	ECommon "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/sagernet/sing-box/common/listener"
 	"github.com/sagernet/sing-box/option"
 	E "github.com/sagernet/sing/common/exceptions"
-)
-
-const (
-	sharedFlowMaxIdle              = 5 * time.Minute
-	sharedFlowPressureMaxIdle      = 15 * time.Second
-	sharedFlowPressureEnterPercent = 70
-	sharedFlowPressureExitPercent  = 50
-	sharedFlowPressureExitRounds   = 3
-	sharedFlowFallbackScanBudget   = 1024
-	sharedFlowReleaseFlushBudget   = 4096
 )
 
 type sharedRewrite struct {

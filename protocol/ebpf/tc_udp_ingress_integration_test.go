@@ -358,7 +358,8 @@ func TestTCUDPIdle(t *testing.T) {
 			for {
 				select {
 				case <-deadline.C:
-					t.Logf("elapsed=%s runs=%d scanned=%d removed=%d return_scanned=%d return_removed=%d partial=%d sessions=%d", duration, i.tcAssignmentSweepRuns.Load(), i.tcAssignmentSweepScanned.Load(), i.tcAssignmentSweepRemoved.Load(), i.tcReturnSweepScanned.Load(), i.tcReturnSweepRemoved.Load(), i.tcAssignmentSweepPartial.Load(), i.udpNat.diagnostics().ActiveSessions)
+					stats := i.flowMaintenance.Stats()
+					t.Logf("elapsed=%s runs=%d scanned=%d removed=%d return_scanned=%d return_removed=%d partial=%d sessions=%d", duration, stats.Runs, stats.Scanned, stats.Removed, stats.ReturnScanned, stats.ReturnRemoved, stats.Partial, i.udpNat.diagnostics().ActiveSessions)
 					return
 				case <-keepalive:
 					p.run(t, clients[:1], dest, 1, 64, 1)
