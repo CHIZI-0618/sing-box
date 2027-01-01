@@ -223,12 +223,16 @@ func (s *linuxSearcher) searchCandidates(inode, uid uint32) []string {
 		buffer       = make([]byte, syscall.PathMax)
 	)
 	for _, pid := range pids {
-		inodes, err := readProcessSocketInodes(pid, buffer)
+		var found bool
+		err := scanProcessSockets(pid, buffer, func(candidate uint32) bool {
+			found = candidate == inode
+			return !found
+		})
 		if err != nil {
 			stale = append(stale, pid)
 			continue
 		}
-		if !slices.Contains(inodes, inode) {
+		if !found {
 			continue
 		}
 		exePath, err := readProcessExe(pid)
@@ -298,19 +302,25 @@ func (s *linuxSearcher) scanProcesses(scanUID uint32) *processScan {
 }
 
 func (s *linuxSearcher) buildSocketOwners(scanUID uint32) (map[uint32][]int, error) {
-	names, err := readDirNames(pathProc)
+	dir, err := os.Open(pathProc)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	names, err := dir.Readdirnames(-1)
 	if err != nil {
 		return nil, err
 	}
 	buffer := make([]byte, syscall.PathMax)
+	dirFD := int(dir.Fd())
 	owners := make(map[uint32][]int)
 	for _, name := range names {
 		pid, err := strconv.Atoi(name)
 		if err != nil {
 			continue
 		}
-		var stat syscall.Stat_t
-		if syscall.Stat(filepath.Join(pathProc, name), &stat) != nil {
+		var stat unix.Stat_t
+		if unix.Fstatat(dirFD, name, &stat, 0) != nil {
 			continue
 		}
 		if scanUID != processScanAllUsers && stat.Uid != scanUID {
@@ -319,39 +329,40 @@ func (s *linuxSearcher) buildSocketOwners(scanUID uint32) (map[uint32][]int, err
 		if !s.crossUserAccess && stat.Uid != s.euid {
 			continue
 		}
-		inodes, err := readProcessSocketInodes(pid, buffer)
-		if err != nil {
-			continue
-		}
-		for _, inode := range inodes {
+		_ = scanProcessSockets(pid, buffer, func(inode uint32) bool {
 			inodeOwners := owners[inode]
-			if len(inodeOwners) > 0 && inodeOwners[len(inodeOwners)-1] == pid {
-				continue
+			if len(inodeOwners) == 0 || inodeOwners[len(inodeOwners)-1] != pid {
+				owners[inode] = append(inodeOwners, pid)
 			}
-			owners[inode] = append(inodeOwners, pid)
-		}
+			return true
+		})
 	}
 	return owners, nil
 }
 
-func readProcessSocketInodes(pid int, buffer []byte) ([]uint32, error) {
-	fdPath := filepath.Join(pathProc, strconv.Itoa(pid), "fd")
-	fds, err := readDirNames(fdPath)
+// Keep the directory open so each readlinkat uses the same procfs entry.
+// Returning false stops this PID only. Other PIDs may share the socket.
+func scanProcessSockets(pid int, buffer []byte, visit func(uint32) bool) error {
+	dir, err := os.Open(filepath.Join(pathProc, strconv.Itoa(pid), "fd"))
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var inodes []uint32
+	defer dir.Close()
+	fds, err := dir.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	dirFD := int(dir.Fd())
 	for _, fd := range fds {
-		n, err := syscall.Readlink(filepath.Join(fdPath, fd), buffer)
+		n, err := unix.Readlinkat(dirFD, fd, buffer)
 		if err != nil {
 			continue
 		}
-		inode, ok := parseSocketInode(buffer[:n])
-		if ok {
-			inodes = append(inodes, inode)
+		if inode, ok := parseSocketInode(buffer[:n]); ok && !visit(inode) {
+			break
 		}
 	}
-	return inodes, nil
+	return nil
 }
 
 func readProcessExe(pid int) (string, error) {
