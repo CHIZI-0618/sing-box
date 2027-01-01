@@ -39,7 +39,7 @@ func TestLocalPolicyDoesNotUpdateSharedRewrite(t *testing.T) {
 	i := &Inbound{dataPlanes: newDataPlanePlan(false, "", true, sharedDataPlanePacketRewrite)}
 	i.setSharedRewrite(&sharedRewrite{dataPlane: &testSharedKernelRuntime{backend: &commonEBPF.SharedPacketRewriteBackend{}}})
 	// A closed shared backend must not participate in a local transaction.
-	if err := i.applyBypassCIDRPolicyLocked(nil); err != nil {
+	if err := i.applyRuleSetPolicyLocked(false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(i.policyBackends(false)) != 0 || len(i.policyBackends(true)) != 1 {

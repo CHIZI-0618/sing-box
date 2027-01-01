@@ -184,7 +184,7 @@ func (i *Inbound) compilePacketActions() (commonEBPF.CompiledPolicy, error) {
 	// If an explicit dynamic set grows, we may need to withdraw route
 	// prefixes. Never install a later drop that depends on those passes.
 	allowDrop := func(state *bypassRuleSetState) bool {
-		return len(i.preMatch.destinations) == 0 || len(state.ruleSets) == len(state.routeSets)
+		return len(i.preMatch.destinations) == 0 || len(state.ruleSets) == state.routeSetCount
 	}
 	i.localBypassRules.explicit = destinationPassDecisions(policy.Local.DestinationCIDR)
 	i.sharedBypassRules.explicit = destinationPassDecisions(policy.Shared.DestinationCIDR)

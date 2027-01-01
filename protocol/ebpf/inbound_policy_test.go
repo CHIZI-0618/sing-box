@@ -71,10 +71,7 @@ type errString string
 
 func (e errString) Error() string { return string(e) }
 
-// newLoopbackTestTCBackend prepares a real TC eBPF backend with no interface
-// attachment at all -- exactly what applyBypassCIDRPolicyLocked needs, since
-// it only ever calls the backend's own policy-update methods, never anything
-// attachment-related.
+// Prepare a real backend without attaching to a host interface.
 func newLoopbackTestTCBackend(t *testing.T) *commonEBPF.TCBackend {
 	t.Helper()
 	policy, err := commonEBPF.CompileActionPolicy(commonEBPF.ActionPolicy{
@@ -123,25 +120,8 @@ func bypassPolicyFor(t *testing.T, prefixes ...netip.Prefix) []commonEBPF.CIDRDe
 	return policy
 }
 
-// TestApplyBypassCIDRPolicyRevertsAnEarlierBackendWhenALaterOneFails verifies
-// that a later backend failure restores an already-updated TC backend.
-//
-// TC's own state is not directly observable from outside sing-ebpf, so
-// this checks it indirectly: calling UpdateCompiledBypassCIDR with the
-// previous policy again afterward must report changed=false -- the backend
-// is already there -- which would be false (changed=true, a real diff) had
-// the revert not actually happened.
-//
-// It also covers version bookkeeping on this successful-revert
-// path: bypassRuleSetPolicyVersion is committed only alongside
-// bypassRuleSetPolicy, so a fully-reverted failed attempt leaves both at
-// their pre-attempt values -- it does not advance just because an attempt
-// was made. TC's own per-backend version -- having moved to the new value
-// while its forward apply was the only thing that had happened -- is rolled
-// back to the version it held before this call, and marked known=true,
-// once its compensating revert also succeeds, so a diagnostics reader sees
-// TC as caught back up to what bypassRuleSetPolicy itself was rolled back
-// to, not left claiming a version it never actually kept.
+// Reapplying the old policy must report no change after a successful
+// rollback. Both TC and the scope must retain their confirmed versions.
 func TestApplyBypassCIDRPolicyRevertsAnEarlierBackendWhenALaterOneFails(t *testing.T) {
 	tc := newLoopbackTestTCBackend(t)
 	previous := bypassPolicyFor(t, netip.MustParsePrefix("10.0.0.0/8"))
@@ -185,27 +165,8 @@ func TestApplyBypassCIDRPolicyRevertsAnEarlierBackendWhenALaterOneFails(t *testi
 	}
 }
 
-// TestApplyBypassCIDRPolicyLeavesBackendVersionOnFailedRevert is the
-// companion to the test above for the case EBPFDiagnostics'
-// A scoped rule-set consistency=false is meant to flag: a backend's own
-// compensating revert fails too, so its true state relative to
-// bypassRuleSetPolicy is unknown. Its recorded version is left at the value
-// it reached during this attempt's forward apply (the last point it was
-// actually confirmed at), but known flips to false -- a diagnostics reader
-// must treat that version as "last seen here, not confirmed now", never as
-// "currently running this version".
-//
-// TC's UpdateCompiledBypassCIDR rejects any policy over
-// commonEBPF's compiled-in bypass CIDR map capacity (65536 entries)
-// before touching the backend's state at all, independent of whether the
-// backend is otherwise healthy. That check is used here, rather than a
-// fake/mock backend, to make the revert call itself fail with a real,
-// reproducible error without adding a test-only seam to the production
-// type: "previous" is deliberately compiled from more prefixes than the
-// cap allows (each one isolated so compileBypassCIDRPolicy's set builder
-// cannot merge them into fewer, in-cap prefixes), so the forward apply of
-// a small, valid "next" policy succeeds first, and only the later revert
-// back to the oversized "previous" fails.
+// Use an oversized previous policy to fail the compensating update. TC
+// retains its last observed version but can no longer confirm it.
 func TestApplyBypassCIDRPolicyLeavesBackendVersionOnFailedRevert(t *testing.T) {
 	tc := newLoopbackTestTCBackend(t)
 	previous := oversizedBypassPolicy(t)
@@ -291,14 +252,7 @@ func TestApplyBypassCIDRPolicyVersionUnchangedForIdenticalContent(t *testing.T) 
 	}
 }
 
-// TestBypassRuleSetRetryCountOnlyCountsSchedulerRetries proves
-// bypassRuleSetRetryCount is distinct from bypassRuleSetPolicyVersion: it
-// counts specifically how many times retryBypassRuleSetIfNeededLocked has
-// retried a previously-failed apply, not every call that happens to reach
-// applyBypassCIDRPolicyLocked. An ordinary refresh (the shape a startup
-// call or a rule-set update callback takes) must leave it untouched, and
-// retryBypassRuleSetIfNeededLocked itself must not count a round where
-// nothing actually needed retrying.
+// Only scheduled retries advance the retry counter.
 func TestBypassRuleSetRetryCountOnlyCountsSchedulerRetries(t *testing.T) {
 	tc := newLoopbackTestTCBackend(t)
 
@@ -307,7 +261,7 @@ func TestBypassRuleSetRetryCountOnlyCountsSchedulerRetries(t *testing.T) {
 	inbound.tcDataPlane = newUnstartedTCRuntime(tc)
 	inbound.localBypassRules.started = true
 
-	if err := inbound.refreshBypassRuleSetsLocked(false); err != nil {
+	if err := inbound.refreshRuleSetsLocked(false, false); err != nil {
 		t.Fatalf("ordinary refresh: %v", err)
 	}
 	if inbound.localBypassRules.retryCount != 0 {
@@ -470,7 +424,7 @@ func TestUpdateBypassRuleSetWakesTheSchedulerOnFailure(t *testing.T) {
 	inbound.interfaceMonitor.network = &testNetworkUpdateMonitor{}
 	inbound.interfaceMonitor.updates = make(chan struct{}, 1)
 
-	inbound.updateBypassRuleSet(nil)
+	inbound.updateRuleSet(false)
 	if !inbound.localBypassRules.dirty || inbound.localBypassRules.generation != 1 {
 		t.Fatalf("rule-set callback did not record one dirty generation: dirty=%v generation=%d", inbound.localBypassRules.dirty, inbound.localBypassRules.generation)
 	}

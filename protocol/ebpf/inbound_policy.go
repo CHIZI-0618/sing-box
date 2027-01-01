@@ -20,9 +20,9 @@ import (
 // Each scope owns its callbacks, expected generation, confirmed generation and
 // retry state. A failed apply never advances the confirmed policy.
 type bypassRuleSetState struct {
-	routeSets                                  []string
 	explicit                                   []commonEBPF.CIDRDecision
 	ruleSets                                   []adapter.RuleSet
+	routeSetCount                              int // route-derived sets follow all explicit sets
 	callbacks                                  []*list.Element[adapter.RuleSetUpdateCallback]
 	started                                    bool
 	policy, expectedPolicy                     []commonEBPF.CIDRDecision
@@ -164,6 +164,7 @@ func (i *Inbound) refreshDirtyRuleSets() {
 		}
 	}
 }
+
 func (i *Inbound) stopBypassRuleSetsLocked() {
 	for _, state := range []*bypassRuleSetState{&i.localBypassRules, &i.sharedBypassRules} {
 		if !state.started {
@@ -178,8 +179,6 @@ func (i *Inbound) stopBypassRuleSetsLocked() {
 	}
 }
 
-func (i *Inbound) updateBypassRuleSet(adapter.RuleSet)       { i.updateRuleSet(false) }
-func (i *Inbound) updateSharedBypassRuleSet(adapter.RuleSet) { i.updateRuleSet(true) }
 func (i *Inbound) updateRuleSet(shared bool) {
 	i.bypassRuleSetAccess.Lock()
 	state, _, _ := i.ruleSetScope(shared)
@@ -201,9 +200,7 @@ func (i *Inbound) retryBypassRuleSetIfNeededLocked() tcSharedRewriteOutcome {
 	defer i.bypassRuleSetAccess.Unlock()
 	return max(i.retryRuleSetLocked(false), i.retryRuleSetLocked(true))
 }
-func (i *Inbound) retryLocalBypassRuleSetIfNeededLocked() tcSharedRewriteOutcome {
-	return i.retryRuleSetLocked(false)
-}
+
 func (i *Inbound) retryRuleSetLocked(shared bool) tcSharedRewriteOutcome {
 	state, name, _ := i.ruleSetScope(shared)
 	if !state.started {
@@ -237,17 +234,11 @@ func (i *Inbound) retryRuleSetLocked(shared bool) tcSharedRewriteOutcome {
 	return tcSharedRewriteSettled
 }
 
-func (i *Inbound) refreshBypassRuleSetsLocked(startup bool) error {
-	return i.refreshRuleSetsLocked(false, startup)
-}
-func (i *Inbound) refreshSharedBypassRuleSetsLocked(startup bool) error {
-	return i.refreshRuleSetsLocked(true, startup)
-}
 func (i *Inbound) refreshRuleSetsLocked(shared, startup bool) error {
 	state, name, initial := i.ruleSetScope(shared)
 	var explicit, routes []*netipx.IPSet
-	for _, ruleSet := range state.ruleSets {
-		if slices.Contains(state.routeSets, ruleSet.Name()) {
+	for index, ruleSet := range state.ruleSets {
+		if index >= len(state.ruleSets)-state.routeSetCount {
 			if pure, ok := R.StaticDestinationIPSets(ruleSet); ok {
 				routes = append(routes, pure...)
 			} else if i.logger != nil {
@@ -296,12 +287,7 @@ func revertBypassCIDRBackends(applied []bypassCIDRAppliedBackend, warn func(stri
 	}
 	return failed
 }
-func (i *Inbound) applyBypassCIDRPolicyLocked(policy []commonEBPF.CIDRDecision) error {
-	return i.applyRuleSetPolicyLocked(false, policy)
-}
-func (i *Inbound) applySharedBypassCIDRPolicyLocked(policy []commonEBPF.CIDRDecision) error {
-	return i.applyRuleSetPolicyLocked(true, policy)
-}
+
 func (i *Inbound) applyRuleSetPolicyLocked(shared bool, policy []commonEBPF.CIDRDecision) error {
 	state, name, _ := i.ruleSetScope(shared)
 	var previous *[]commonEBPF.CIDRDecision

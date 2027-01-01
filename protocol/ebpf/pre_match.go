@@ -220,11 +220,15 @@ func (p packetPolicy) apply(scope *commonEBPF.ActionScope, shared, allowDrop boo
 }
 
 func (s *bypassRuleSetState) addRouteSets(sets []adapter.RuleSet) {
+	// A restart can compile different route rules. Preserve only the
+	// explicitly configured subscriptions before rebuilding the suffix.
+	s.ruleSets = slices.Delete(s.ruleSets, len(s.ruleSets)-s.routeSetCount, len(s.ruleSets))
+	s.routeSetCount = 0
 	for _, set := range sets {
 		if slices.ContainsFunc(s.ruleSets, func(existing adapter.RuleSet) bool { return existing.Name() == set.Name() }) {
 			continue
 		}
 		s.ruleSets = append(s.ruleSets, set)
-		s.routeSets = append(s.routeSets, set.Name())
+		s.routeSetCount++
 	}
 }

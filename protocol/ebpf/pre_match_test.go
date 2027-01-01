@@ -200,8 +200,6 @@ func TestStaticPacketRuleSetWithdrawal(t *testing.T) {
 		set, err := R.NewLocalRuleSet(t.Context(), nil, "geo", config)
 		require.NoError(t, err)
 		state := &inbound.localBypassRules
-		state.ruleSets = nil
-		state.routeSets = nil
 		state.addRouteSets([]adapter.RuleSet{set})
 		require.NoError(t, inbound.refreshRuleSetsLocked(false, false))
 		if snapshot.want == "" {
@@ -300,4 +298,24 @@ func TestStaticPacketTransportBarriers(t *testing.T) {
 		require.Len(t, p.ports, 1)
 		require.EqualValues(t, commonEBPF.ProtocolUDP, p.ports[0].Protocol)
 	}
+}
+
+func TestRouteSetSubscriptionsOnRestart(t *testing.T) {
+	newSet := func(tag string) adapter.RuleSet {
+		var config option.RuleSet
+		require.NoError(t, json.UnmarshalContext(t.Context(), []byte(`{"type":"inline","tag":"geo","rules":[{"ip_cidr":"192.0.2.1/32"}]}`), &config))
+		set, err := R.NewLocalRuleSet(t.Context(), nil, tag, config)
+		require.NoError(t, err)
+		return set
+	}
+	explicit, first, next := newSet("explicit"), newSet("first"), newSet("next")
+	state := bypassRuleSetState{ruleSets: []adapter.RuleSet{explicit}}
+	state.addRouteSets([]adapter.RuleSet{explicit, first, first})
+	require.Equal(t, 1, state.routeSetCount)
+	require.Equal(t, []adapter.RuleSet{explicit, first}, state.ruleSets)
+	state.addRouteSets([]adapter.RuleSet{next})
+	require.Equal(t, []adapter.RuleSet{explicit, next}, state.ruleSets)
+	state.addRouteSets(nil)
+	require.Zero(t, state.routeSetCount)
+	require.Equal(t, []adapter.RuleSet{explicit}, state.ruleSets)
 }
