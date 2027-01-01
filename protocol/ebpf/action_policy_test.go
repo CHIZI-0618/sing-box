@@ -188,7 +188,7 @@ func TestIndependentForcePrefixesWithFakeIP(t *testing.T) {
 func TestPortActionsExplicitlyEncodeDNSStage(t *testing.T) {
 	for _, mode := range []string{dnsModeHijack, dnsModeRespectPolicy, dnsModeOff} {
 		var scope commonEBPF.ActionScope
-		appendPortDecisions(&scope, nil, mode, true, true)
+		appendPortDecisions(&scope, []portRange{{Start: 53, End: 53}}, mode, true, true)
 		if len(scope.DestinationPort) != 2 {
 			t.Fatal("missing TCP/UDP actions")
 		}

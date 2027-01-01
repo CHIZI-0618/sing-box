@@ -198,9 +198,16 @@ func (i *Inbound) compilePacketActions() (commonEBPF.CompiledPolicy, error) {
 	i.sharedInitialDestinations = destinationPassDecisions(policy.Shared.DestinationCIDR)
 	compiled, err := commonEBPF.CompileActionPolicy(policy)
 	if err == nil && i.logger != nil {
+		var localKeys, sharedKeys int
+		if i.dataPlanes.localEnabled() {
+			localKeys = len(policy.Local.DestinationPort)
+		}
+		if i.dataPlanes.sharedEnabled() {
+			sharedKeys = len(policy.Shared.DestinationPort)
+		}
 		i.logger.Debug("static eBPF pre-match: tcp stop=", i.preMatch.tcpStop, ", udp stop=", i.preMatch.udpStop,
 			", route port keys raw=", i.preMatch.rawPorts, ", unique=", len(i.preMatch.ports),
-			", total port keys local=", len(policy.Local.DestinationPort), ", shared=", len(policy.Shared.DestinationPort),
+			", total port keys local=", localKeys, ", shared=", sharedKeys,
 			", capacity per scope=", commonEBPF.TCPolicyPortCapacity)
 	}
 	return compiled, err
@@ -303,7 +310,7 @@ func appendDestinationPolicy(
 func appendPortDecisions(scope *commonEBPF.ActionScope, bypass []portRange, dnsMode string, enableTCP, enableUDP bool) {
 	for _, portRange := range bypass {
 		for port := portRange.Start; port <= portRange.End; port++ {
-			if port == 53 && dnsMode != dnsModeOff {
+			if port == 53 {
 				continue
 			}
 			if enableTCP {

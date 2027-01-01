@@ -316,37 +316,33 @@ func validateSharedOptions(enabled bool, options option.EBPFSharedOptions) error
 	return nil
 }
 
+// Both callers pass merged ranges. DNS always owns port 53, including
+// when dns_mode=off installs a pass decision.
+func nonDNSPortCount(ranges []portRange) int {
+	total := 0
+	for _, r := range ranges {
+		total += max(0, int(r.End)-max(1, int(r.Start))+1)
+		if r.Start <= 53 && r.End >= 53 {
+			total--
+		}
+	}
+	return total
+}
+
 func validatePortPolicyCapacity(name string, ranges []portRange, dnsMode string, enableTCP, enableUDP bool) error {
-	entries := make(map[uint32]struct{})
-	add := func(protocol uint8, port uint16) {
-		entries[uint32(protocol)<<16|uint32(port)] = struct{}{}
-	}
-	for _, portRange := range ranges {
-		for port := portRange.Start; port <= portRange.End; port++ {
-			if port == 53 && dnsMode != dnsModeOff {
-				continue
-			}
-			if enableTCP {
-				add(commonEBPF.ProtocolTCP, port)
-			}
-			if enableUDP {
-				add(commonEBPF.ProtocolUDP, port)
-			}
-			if port == portRange.End {
-				break
-			}
-		}
-	}
+	ports := nonDNSPortCount(ranges)
 	if dnsMode == dnsModeHijack || dnsMode == dnsModeRespectPolicy || dnsMode == dnsModeOff {
-		if enableTCP {
-			add(commonEBPF.ProtocolTCP, 53)
-		}
-		if enableUDP {
-			add(commonEBPF.ProtocolUDP, 53)
-		}
+		ports++
 	}
-	if len(entries) > commonEBPF.TCPolicyPortCapacity {
-		return E.New(name, " expands to ", len(entries), " port policy entries, exceeding eBPF TC port policy capacity ", commonEBPF.TCPolicyPortCapacity)
+	entries := 0
+	if enableTCP {
+		entries += ports
+	}
+	if enableUDP {
+		entries += ports
+	}
+	if entries > commonEBPF.TCPolicyPortCapacity {
+		return E.New(name, " expands to ", entries, " port policy entries, exceeding eBPF TC port policy capacity ", commonEBPF.TCPolicyPortCapacity)
 	}
 	return nil
 }

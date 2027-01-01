@@ -29,7 +29,13 @@ type packetPolicy struct {
 // Prefix maps have no protocol dimension, so require both the original
 // enabled set and the remaining safe transports to be covered.
 func compilePacketPolicy(rules []adapter.Rule, tag string, tcp, udp bool) packetPolicy {
-	var p packetPolicy
+	p := packetPolicy{tcpStop: "end", udpStop: "end"}
+	if !tcp {
+		p.tcpStop = "disabled"
+	}
+	if !udp {
+		p.udpStop = "disabled"
+	}
 	seen := make(map[portKey]bool)
 	var hasDrop bool
 	activeTCP, activeUDP := tcp, udp
@@ -134,16 +140,8 @@ func (p *packetPolicy) addPorts(match R.StaticPacketMatch, tcp, udp, drop bool, 
 	if udp && match.UDP {
 		protocols = append(protocols, commonEBPF.ProtocolUDP)
 	}
-	// No single interval can have more unique keys than the entire
-	// budget, even if all earlier decisions fall inside it.
-	total := 0
-	for _, r := range ranges {
-		total += max(0, int(r.End)-max(1, int(r.Start))+1)
-		if r.Start <= 53 && r.End >= 53 {
-			total--
-		}
-	}
-	if total*len(protocols) > commonEBPF.TCPolicyPortCapacity {
+	// Reject oversized unions before expanding a single port.
+	if nonDNSPortCount(ranges)*len(protocols) > commonEBPF.TCPolicyPortCapacity {
 		return false
 	}
 	action := commonEBPF.DecisionPass
