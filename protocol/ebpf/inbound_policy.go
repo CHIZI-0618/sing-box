@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"net/netip"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -344,7 +343,7 @@ func (i *Inbound) sharedStartingPolicy() ([]commonEBPF.CIDRDecision, error) {
 }
 
 func (i *Inbound) applyRuleSetPolicyToBackends(state *bypassRuleSetState, name string, policy []commonEBPF.CIDRDecision, targets []bypassPolicyBackend) error {
-	if !reflect.DeepEqual(state.expectedPolicy, policy) {
+	if (state.expectedPolicy == nil) != (policy == nil) || !slices.Equal(state.expectedPolicy, policy) {
 		state.expectedVersion++
 	}
 	state.expectedPolicy = policy

@@ -514,3 +514,29 @@ func TestRoutePolicyCapacityFallback(t *testing.T) {
 		t.Fatal("failed update published", err)
 	}
 }
+
+func BenchmarkDestinationRefresh(b *testing.B) {
+	policy := make([]commonEBPF.CIDRDecision, 16384)
+	for j := range policy {
+		policy[j] = commonEBPF.CIDRDecision{Action: commonEBPF.DecisionPass, Prefix: netip.PrefixFrom(netip.AddrFrom4([4]byte{20, byte(j >> 15), byte(j >> 7), byte(j << 1)}), 32)}
+	}
+	i := Inbound{localInitialDestinations: policy}
+	if err := i.refreshRuleSetsLocked(false, false); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if err := i.refreshRuleSetsLocked(false, false); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func TestFirstEmptyDestinationSnapshot(t *testing.T) {
+	var i Inbound
+	state := &i.localBypassRules
+	for range 2 {
+		if err := i.refreshRuleSetsLocked(false, false); err != nil || state.policyVersion != 1 || state.expectedVersion != 1 || state.policy == nil {
+			t.Fatal(err, state)
+		}
+	}
+}
