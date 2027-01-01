@@ -97,13 +97,8 @@ type tcUpdateOutcome struct {
 	bypassRuleSet tcSharedRewriteOutcome
 }
 
-// tcRetryTimer is the slice of *time.Timer this loop needs, reduced to the two
-// operations a round performs. A round makes at most one of them: an
-// event-driven round that finds the shared step did not run makes none, because
-// it must leave the deadline it did not observe exactly as it was. Arming hides
-// the stop-and-drain a bare Reset would require, which keeps a signal from a
-// previous delay out of the next one. Tests substitute it to drive the backoff
-// without waiting on real time.
+// Retry rounds can move a deadline in either direction. Tests inject a
+// controllable timer to exercise backoff without waiting on real time.
 type tcRetryTimer interface {
 	Arm(delay time.Duration)
 	Disarm()
@@ -114,34 +109,23 @@ type tcRealRetryTimer struct {
 	timer *time.Timer
 }
 
-// newTCRetryTimer returns a timer that is not running, so the loop can hold one
-// for its whole life and arm it only when a recovery is outstanding.
-func newTCRetryTimer() tcRetryTimer {
-	timer := time.NewTimer(time.Hour)
-	if !timer.Stop() {
-		<-timer.C
-	}
-	return &tcRealRetryTimer{timer: timer}
-}
+func newTCRetryTimer() tcRetryTimer { return new(tcRealRetryTimer) }
 
 func (t *tcRealRetryTimer) Arm(delay time.Duration) {
-	t.drain()
-	t.timer.Reset(delay)
+	if t.timer == nil {
+		t.timer = time.NewTimer(delay)
+	} else {
+		t.timer.Reset(delay)
+	}
 }
 
 func (t *tcRealRetryTimer) Disarm() {
-	t.drain()
-}
-
-func (t *tcRealRetryTimer) drain() {
-	if !t.timer.Stop() {
-		select {
-		case <-t.timer.C:
-		default:
-		}
+	if t.timer != nil {
+		t.timer.Stop()
 	}
 }
 
+// Expired is queried only after Arm.
 func (t *tcRealRetryTimer) Expired() <-chan time.Time { return t.timer.C }
 
 var tcRetryTimerFactory = newTCRetryTimer

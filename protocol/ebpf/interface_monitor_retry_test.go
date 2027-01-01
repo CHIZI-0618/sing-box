@@ -6,6 +6,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -499,4 +500,21 @@ func TestRetryLoopStopsBeforeUpdateWhenCancelled(t *testing.T) {
 		t.Fatal("an update ran after cancellation")
 	default:
 	}
+}
+
+func TestTCRetryTimerReplacesExpiredDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		timer := newTCRetryTimer()
+		timer.Disarm()
+		timer.Arm(time.Second)
+		time.Sleep(2 * time.Second)
+		timer.Disarm()
+		start := time.Now()
+		timer.Arm(time.Minute)
+		timer.Arm(3 * time.Second)
+		<-timer.Expired()
+		if elapsed := time.Since(start); elapsed != 3*time.Second {
+			t.Fatalf("unexpected retry after %v", elapsed)
+		}
+	})
 }
