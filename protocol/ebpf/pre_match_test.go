@@ -188,6 +188,7 @@ func TestStaticPacketRuleSetWithdrawal(t *testing.T) {
 	}{
 		{`{"ip_cidr":"192.0.2.0/24"}`, "192.0.2.0/24"},
 		{`{"ip_cidr":"192.0.2.0/24","domain":"example.org"}`, ""},
+		{`{"ip_cidr":["192.0.2.0/24","::ffff:203.0.113.0/120"]}`, ""},
 		{`{"ip_cidr":"2001:db8::/32"}`, "2001:db8::/32"},
 	} {
 		var config option.RuleSet
@@ -240,6 +241,19 @@ func TestStaticPortPolicyMatchesOrderedRouter(t *testing.T) {
 			} else {
 				require.Zero(t, count, "%s/%d", network, port)
 			}
+		}
+	}
+}
+
+func TestStaticPacketMappedPrefix(t *testing.T) {
+	for _, prefix := range []string{"::ffff:0:0/96", "::ffff:203.0.113.0/120", "::ffff:203.0.113.1/128"} {
+		for _, field := range []string{"ip_cidr", "source_ip_cidr"} {
+			rules := packetTestRules(t, nil, `{"`+field+`":["192.0.2.0/24","`+prefix+`"],"action":"bypass"}`)
+			endpoint := M.ParseSocksaddr("203.0.113.1:443")
+			require.False(t, rules[0].Match(&adapter.InboundContext{Source: endpoint, Destination: endpoint, Network: "tcp"}))
+			p := compilePacketPolicy(rules, "in", true, true)
+			require.Empty(t, p.destinations)
+			require.Empty(t, p.sources)
 		}
 	}
 }

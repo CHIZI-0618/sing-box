@@ -62,10 +62,14 @@ func StaticPacketConditions(raw adapter.Rule, inbound string) (StaticPacketMatch
 				m.Ports = append(m.Ports, [2]uint16{interval.start, interval.end})
 			}
 		case *IPCIDRItem:
+			prefixes, ok := staticPacketPrefixes(it)
+			if !ok {
+				return m, false
+			}
 			if it.isSource {
-				m.Source = it.ipSet.Prefixes()
+				m.Source = prefixes
 			} else {
-				m.Destination = it.ipSet.Prefixes()
+				m.Destination = prefixes
 			}
 		case *IPIsPrivateItem:
 			if it.isSource {
@@ -113,7 +117,23 @@ func StaticDestinationPrefixes(set adapter.RuleSet) ([]netip.Prefix, bool) {
 		if !ok || item.isSource {
 			return nil, false
 		}
-		prefixes = append(prefixes, item.ipSet.Prefixes()...)
+		entries, ok := staticPacketPrefixes(item)
+		if !ok {
+			return nil, false
+		}
+		prefixes = append(prefixes, entries...)
+	}
+	return prefixes, true
+}
+
+// The route matcher keeps IPv4 and IPv6 separate. The packet policy
+// unmaps mapped addresses, which would broaden a mapped IPv6 rule to IPv4.
+func staticPacketPrefixes(item *IPCIDRItem) ([]netip.Prefix, bool) {
+	prefixes := item.ipSet.Prefixes()
+	for _, prefix := range prefixes {
+		if prefix.Addr().Is4In6() {
+			return nil, false
+		}
 	}
 	return prefixes, true
 }
