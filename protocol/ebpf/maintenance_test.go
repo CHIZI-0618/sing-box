@@ -114,3 +114,13 @@ func TestTCSweepReportsIndependentMapValidity(t *testing.T) {
 		t.Fatal("lower occupancy erased lifetime sampled peaks")
 	}
 }
+
+func TestTCMaintenanceDeadline(t *testing.T) {
+	job := newTCAssignmentJob()
+	defer job.Stop()
+	now := time.Now()
+	job.Finish(now, true, false, nil)
+	if !job.Ready(now.Add(2 * time.Second)) {
+		t.Fatal("TC still cooling down")
+	}
+}

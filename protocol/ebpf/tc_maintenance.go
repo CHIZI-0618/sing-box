@@ -23,6 +23,10 @@ const (
 	tcAssignmentMaintenanceCooldown  = 2 * time.Second
 )
 
+func newTCAssignmentJob() *maintenanceJob {
+	return newMaintenanceJob(tcAssignmentMaintenanceSchedule())
+}
+
 func tcAssignmentMaintenanceSchedule() ebpfRuntime.MaintenanceSchedule {
 	schedule := dataPlaneMaintenanceSchedule
 	schedule.Cooldown = tcAssignmentMaintenanceCooldown
@@ -103,7 +107,7 @@ func (i *Inbound) runTCAssignmentJanitor(ctx context.Context, done chan<- struct
 	defer close(done)
 	ticker := time.NewTicker(dataPlaneMaintenanceSchedule.Watchdog)
 	defer ticker.Stop()
-	job := newMaintenanceJob(tcAssignmentMaintenanceSchedule())
+	job := newTCAssignmentJob()
 	for {
 		// Leave one wake queued during a cooldown/continuation instead of
 		// waking this goroutine and resetting its timer for every UDP packet.

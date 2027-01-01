@@ -43,7 +43,7 @@ func (s *sharedRewrite) runFlowJanitor(ctx context.Context, done chan<- struct{}
 	tcTicker := time.NewTicker(dataPlaneMaintenanceSchedule.Watchdog)
 	defer tcTicker.Stop()
 	// Independent jobs share scheduling semantics, never one another's state.
-	tcJob := newMaintenanceJob(dataPlaneMaintenanceSchedule)
+	tcJob := newTCAssignmentJob()
 	flowJob := newMaintenanceJob(dataPlaneMaintenanceSchedule)
 	defer func() {
 		tcJob.Stop()
