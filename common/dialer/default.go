@@ -233,9 +233,6 @@ func NewDefault(ctx context.Context, options option.DialerOptions) (*DefaultDial
 		}
 	}
 	dialer.Control = control.Append(dialer.Control, autoDetectBindFunc)
-	if networkManager != nil {
-		appendEBPFSelfBypassDialer(networkManager, &dialer)
-	}
 	defaultDialer := &DefaultDialer{
 		baseControl:            baseControl,
 		dialer:                 tfo.Dialer{Dialer: dialer, DisableTFO: !options.TCPFastOpen},
@@ -587,7 +584,7 @@ func (d *DefaultDialer) trackConn(ctx context.Context, destination M.Socksaddr, 
 	if err != nil {
 		return conn, err
 	}
-	if nativeConn, isUDPConn := conn.(*net.UDPConn); isUDPConn {
+	if nativeConn, isUDPConn := common.Cast[*net.UDPConn](conn); isUDPConn {
 		var rawConn syscall.RawConn
 		rawConn, err = nativeConn.SyscallConn()
 		if err != nil {
@@ -596,7 +593,6 @@ func (d *DefaultDialer) trackConn(ctx context.Context, destination M.Socksaddr, 
 		}
 		conn = &udpConn{Conn: conn, rawConn: rawConn}
 	}
-	conn = bindEBPFSelfBypassConnLifecycle(d.networkManager, conn)
 	if d.connectionManager != nil {
 		conn = d.connectionManager.TrackConn(conn)
 	}

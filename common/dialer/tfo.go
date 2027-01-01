@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing-box/common/listener"
@@ -17,7 +16,7 @@ import (
 )
 
 type slowOpenConn struct {
-	slowOpenLifecycle
+	closeAccess sync.Mutex
 	dialer      *DefaultDialer
 	dialFunc    func(ctx context.Context, network string, address string, payload []byte) (net.Conn, error)
 	ctx         context.Context
@@ -25,7 +24,7 @@ type slowOpenConn struct {
 	netns       string
 	network     string
 	destination M.Socksaddr
-	conn        atomic.Pointer[net.TCPConn]
+	conn        common.TypedValue[net.Conn]
 	create      chan struct{}
 	done        chan struct{}
 	access      sync.Mutex
@@ -94,9 +93,18 @@ func (c *slowOpenConn) Write(b []byte) (n int, err error) {
 		c.err = err
 	} else {
 		n = len(b)
-		if !c.publishTCP(conn.(*net.TCPConn)) {
+		// Publish the final owner (including any Close wrapper) atomically
+		// with respect to Close. Never hold the lock while closing a socket.
+		c.closeAccess.Lock()
+		select {
+		case <-c.done:
+			c.closeAccess.Unlock()
+			_ = conn.Close()
 			err = os.ErrClosed
 			c.err = err
+		default:
+			c.conn.Store(conn)
+			c.closeAccess.Unlock()
 		}
 	}
 	close(c.create)
@@ -105,11 +113,13 @@ func (c *slowOpenConn) Write(b []byte) (n int, err error) {
 
 func (c *slowOpenConn) Close() error {
 	c.closeOnce.Do(func() {
-		conn := c.stopTCP()
+		c.closeAccess.Lock()
 		close(c.done)
+		conn := c.conn.Load()
+		c.closeAccess.Unlock()
 		c.cancel()
 		if conn != nil {
-			c.closeTCP(conn)
+			_ = conn.Close()
 		}
 	})
 	return nil
@@ -156,7 +166,7 @@ func (c *slowOpenConn) SetWriteDeadline(t time.Time) error {
 }
 
 func (c *slowOpenConn) Upstream() any {
-	return common.PtrOrNil(c.conn.Load())
+	return c.conn.Load()
 }
 
 func (c *slowOpenConn) ReaderReplaceable() bool {

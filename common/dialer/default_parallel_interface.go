@@ -179,7 +179,7 @@ func (d *DefaultDialer) dialParallelInterfaceFastFallback(ctx context.Context, d
 
 func (d *DefaultDialer) dialInterface(ctx context.Context, dialer net.Dialer, network string, destination M.Socksaddr, destinationAddresses []netip.Addr, iif adapter.NetworkInterface, defaultInterface *control.Interface, fallbackDelay time.Duration) (net.Conn, error) {
 	if defaultInterface == nil || iif.Index != defaultInterface.Index {
-		appendDialerControl(&dialer, control.BindToInterface(nil, iif.Name, iif.Index))
+		dialer.Control = control.Append(dialer.Control, control.BindToInterface(nil, iif.Name, iif.Index))
 	}
 	boundDialer := &interfaceDialer{
 		parent:         d,

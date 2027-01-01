@@ -3,7 +3,6 @@
 package dialer
 
 import (
-	"context"
 	"errors"
 	"net"
 	"slices"
@@ -11,6 +10,8 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing/common/control"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -141,7 +142,7 @@ func TestOutboundPortCollisionRetriesOnlyForSocketAssign(t *testing.T) {
 			left, right := net.Pipe()
 			defer left.Close()
 			defer right.Close()
-			conn, err := dialer.dialWithSelfBypassRetry(t.Context(), "tcp4", func(context.Context) (net.Conn, error) {
+			conn, err := dialer.dialWithSelfBypassRetry("tcp4", func(control.Func) (net.Conn, error) {
 				calls++
 				if calls <= ebpfOutboundPortRetries {
 					return nil, unix.EADDRNOTAVAIL

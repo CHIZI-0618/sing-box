@@ -6,44 +6,18 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"syscall"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/internal/ebpfsocket"
 	"github.com/sagernet/sing/common/control"
-	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 	"github.com/database64128/tfo-go/v2"
 )
-
-// bindEBPFSelfBypassConnLifecycle pairs userspace socket registration with the
-// returned connection's Close method. Kernel sock_release cleanup remains the
-// fast path when available; this closes the gap on kernels where only the
-// userspace registration fallback can be used.
-func bindEBPFSelfBypassConnLifecycle(networkManager adapter.NetworkManager, conn net.Conn) net.Conn {
-	tracker := ebpfsocket.RegistryFrom(networkManager)
-	if tracker == nil {
-		return conn
-	}
-	if !tracker.NeedsUserspaceUnregister() {
-		return conn
-	}
-	if lazyConn, loaded := conn.(*slowOpenConn); loaded {
-		lazyConn.setCloseHandler(func(tcpConn *net.TCPConn) {
-			rawConn, err := tcpConn.SyscallConn()
-			if err == nil {
-				if cookie, cookieErr := tracker.SocketCookie(rawConn); cookieErr == nil {
-					_ = tracker.UnregisterCookie(cookie)
-				}
-			}
-		})
-		return conn
-	}
-	return commonEBPF.BindSocketConn(tracker, conn)
-}
 
 func bindEBPFSelfBypassPacketConnLifecycle(networkManager adapter.NetworkManager, conn net.PacketConn) (net.PacketConn, error) {
 	cleanup, err := commonEBPF.RegisterPacketConnCleanup(ebpfsocket.RegistryFrom(networkManager), conn)
@@ -53,112 +27,78 @@ func bindEBPFSelfBypassPacketConnLifecycle(networkManager adapter.NetworkManager
 	return commonEBPF.WrapPacketConnCleanup(conn, cleanup), nil
 }
 
-type selfBypassDialAttemptKey struct{}
-
-type selfBypassDialAttempt struct {
+// A control can run for more than one candidate. Keep the common single
+// registration inline and transfer all cookies out of the lock at completion.
+type socketAttempt struct {
 	tracker commonEBPF.SocketRegistry
 	access  sync.Mutex
-	pending map[uint64]struct{}
+	first   [1]uint64
+	pending []uint64
 	done    bool
+	mixed   bool
 }
 
-var errSelfBypassDialDone = E.New("eBPF self-bypass dial attempt already finished")
-
-func newSelfBypassDialAttempt(tracker commonEBPF.SocketRegistry) *selfBypassDialAttempt {
-	return &selfBypassDialAttempt{tracker: tracker, pending: make(map[uint64]struct{})}
+func newSocketAttempt(tracker commonEBPF.SocketRegistry) *socketAttempt {
+	a := &socketAttempt{tracker: tracker}
+	a.pending = a.first[:0]
+	return a
 }
 
-func (a *selfBypassDialAttempt) register(rawConn syscall.RawConn) error {
-	registration, err := a.tracker.RegisterSocket(rawConn)
-	if err != nil {
+func (a *socketAttempt) control(_, _ string, raw syscall.RawConn) error {
+	reg, err := a.tracker.RegisterSocket(raw)
+	if err != nil || !a.tracker.NeedsUserspaceUnregister() {
 		return err
 	}
-	if !registration.Active() {
-		return nil
-	}
-	cookie := registration.Cookie
 	a.access.Lock()
 	if a.done {
 		a.access.Unlock()
-		_ = a.tracker.UnregisterCookie(cookie)
-		return errSelfBypassDialDone
+		if reg.Active() {
+			_ = a.tracker.UnregisterCookie(reg.Cookie)
+		}
+		return net.ErrClosed
 	}
-	a.pending[cookie] = struct{}{}
+	if !reg.Active() {
+		// A storage-only winner may have no cookie even if a loser did.
+		a.mixed = true
+	} else if !slices.Contains(a.pending, reg.Cookie) {
+		a.pending = append(a.pending, reg.Cookie)
+	}
 	a.access.Unlock()
 	return nil
 }
 
-// commit keeps the returned connection registered. It reports false when the
-// winner cannot be identified, in which case cleanup must not run.
-func (a *selfBypassDialAttempt) commit(conn net.Conn) bool {
-	if conn == nil {
-		return false
-	}
-	syscallConn, loaded := conn.(syscall.Conn)
-	if !loaded {
-		return false
-	}
-	rawConn, err := syscallConn.SyscallConn()
-	if err != nil {
-		return false
-	}
-	cookie, err := a.tracker.SocketCookie(rawConn)
-	if err != nil {
-		return false
-	}
-	a.access.Lock()
-	delete(a.pending, cookie)
-	a.access.Unlock()
-	return true
-}
-
-func (a *selfBypassDialAttempt) cleanup() {
+// finish rolls back failures and losing candidates. A sole successful
+// registration belongs to the returned socket. If competing sockets cannot
+// be distinguished, leave reclamation to the registry instead of deleting
+// a potentially live bypass entry.
+func (a *socketAttempt) finish(winner net.Conn) {
 	a.access.Lock()
 	a.done = true
-	pending := make([]uint64, 0, len(a.pending))
-	for cookie := range a.pending {
-		pending = append(pending, cookie)
-	}
-	clear(a.pending)
+	pending, mixed := a.pending, a.mixed
+	a.pending = nil
 	a.access.Unlock()
+	var keep uint64
+	if winner != nil {
+		if len(pending) == 0 || len(pending) == 1 && !mixed {
+			return
+		}
+		socket, ok := winner.(syscall.Conn)
+		if !ok {
+			return
+		}
+		raw, err := socket.SyscallConn()
+		if err != nil {
+			return
+		}
+		keep, err = a.tracker.SocketCookie(raw)
+		if err != nil || keep == 0 {
+			return
+		}
+	}
 	for _, cookie := range pending {
-		_ = a.tracker.UnregisterCookie(cookie)
-	}
-}
-
-func selfBypassDialAttemptFromContext(ctx context.Context) *selfBypassDialAttempt {
-	if ctx == nil {
-		return nil
-	}
-	attempt, _ := ctx.Value(selfBypassDialAttemptKey{}).(*selfBypassDialAttempt)
-	return attempt
-}
-
-func appendEBPFSelfBypassDialer(networkManager adapter.NetworkManager, dialer *net.Dialer) {
-	tracker := ebpfsocket.RegistryFrom(networkManager)
-	if tracker == nil {
-		return
-	}
-	baseControl := dialer.Control
-	baseControlContext := dialer.ControlContext
-	dialer.ControlContext = func(ctx context.Context, network, address string, rawConn syscall.RawConn) error {
-		if baseControlContext != nil {
-			if err := baseControlContext(ctx, network, address, rawConn); err != nil {
-				return err
-			}
-		} else if baseControl != nil {
-			if err := baseControl(network, address, rawConn); err != nil {
-				return err
-			}
+		if cookie != keep {
+			_ = a.tracker.UnregisterCookie(cookie)
 		}
-		if attempt := selfBypassDialAttemptFromContext(ctx); attempt != nil {
-			return attempt.register(rawConn)
-		}
-		if !tracker.NeedsUserspaceRegistration() {
-			return nil
-		}
-		_, err := tracker.RegisterSocket(rawConn)
-		return err
 	}
 }
 
@@ -182,16 +122,14 @@ func (d *DefaultDialer) trackUDPEgressAdd(add udpEgressAddFunc) udpEgressAddFunc
 		if tracker == nil {
 			return add(index, prefix, base)
 		}
-		attempt := newSelfBypassDialAttempt(tracker)
-		remove, err := add(index, prefix, control.Append(base, func(_, _ string, raw syscall.RawConn) error {
-			return attempt.register(raw)
-		}))
+		attempt := newSocketAttempt(tracker)
+		remove, err := add(index, prefix, control.Append(base, attempt.control))
 		if err != nil {
-			attempt.cleanup()
+			attempt.finish(nil)
 			return nil, err
 		}
 		return sync.OnceFunc(func() {
-			attempt.cleanup()
+			attempt.finish(nil)
 			remove()
 		}), nil
 	}
@@ -204,70 +142,84 @@ func (d *DefaultDialer) openUDPWithSelfBypass(addr netip.Addr, base control.Func
 	if tracker == nil {
 		return open(addr, base)
 	}
-	attempt := newSelfBypassDialAttempt(tracker)
-	err := open(addr, control.Append(base, func(_, _ string, raw syscall.RawConn) error {
-		return attempt.register(raw)
-	}))
+	attempt := newSocketAttempt(tracker)
+	err := open(addr, control.Append(base, attempt.control))
 	if err != nil {
-		attempt.cleanup()
+		attempt.finish(nil)
 	}
 	return err
 }
 
 func (d *DefaultDialer) selfBypassTracker() commonEBPF.SocketRegistry {
-	if d.networkManager == nil {
-		return nil
-	}
 	tracker := ebpfsocket.RegistryFrom(d.networkManager)
-	if tracker == nil {
-		return nil
-	}
-	if !tracker.NeedsUserspaceRegistration() {
+	if tracker == nil || !tracker.NeedsUserspaceRegistration() {
 		return nil
 	}
 	return tracker
 }
 
+// net.Dialer ignores Control when ControlContext is present.
+func appendSocketControl(d *net.Dialer, configure control.Func) {
+	if configure == nil {
+		return
+	}
+	if base := d.ControlContext; base != nil {
+		d.ControlContext = func(ctx context.Context, network, address string, raw syscall.RawConn) error {
+			if err := base(ctx, network, address, raw); err != nil {
+				return err
+			}
+			return configure(network, address, raw)
+		}
+	} else {
+		d.Control = control.Append(d.Control, configure)
+	}
+}
+
+// Install registration last, on a private dialer copy for each attempt.
+// Interface selection, binding and port reservation must succeed first.
 func (d *DefaultDialer) dialWithSelfBypass(ctx context.Context, dialer net.Dialer, network, address string) (net.Conn, error) {
-	return d.dialWithSelfBypassRetry(ctx, network, func(dialCtx context.Context) (net.Conn, error) {
-		return dialer.DialContext(dialCtx, network, address)
+	return d.dialWithSelfBypassRetry(network, func(controlFunc control.Func) (net.Conn, error) {
+		current := dialer
+		appendSocketControl(&current, controlFunc)
+		return current.DialContext(ctx, network, address)
 	})
 }
 
-func (d *DefaultDialer) dialWithSelfBypassRetry(ctx context.Context, network string, dial func(context.Context) (net.Conn, error)) (net.Conn, error) {
-	for range ebpfOutboundPortRetries {
-		conn, err := d.dialWithSelfBypassAttempt(ctx, dial)
-		if err == nil || !ebpfOutboundPortCollided(d.networkManager, network, err) {
+func (d *DefaultDialer) dialWithSelfBypassRetry(network string, dial func(control.Func) (net.Conn, error)) (net.Conn, error) {
+	for retry := 0; ; retry++ {
+		tracker := d.selfBypassTracker()
+		var attempt *socketAttempt
+		var configure control.Func
+		if tracker != nil {
+			attempt = newSocketAttempt(tracker)
+			configure = attempt.control
+		}
+		conn, err := dial(configure)
+		if err != nil {
+			if attempt != nil {
+				attempt.finish(nil)
+			}
+			if retry < ebpfOutboundPortRetries && ebpfOutboundPortCollided(d.networkManager, network, err) {
+				continue
+			}
 			return conn, err
 		}
+		if attempt != nil {
+			attempt.finish(conn)
+			conn = commonEBPF.BindSocketConn(tracker, conn)
+		}
+		return conn, nil
 	}
-	return d.dialWithSelfBypassAttempt(ctx, dial)
-}
-
-func (d *DefaultDialer) dialWithSelfBypassAttempt(ctx context.Context, dial func(context.Context) (net.Conn, error)) (net.Conn, error) {
-	tracker := d.selfBypassTracker()
-	if tracker == nil {
-		return dial(ctx)
-	}
-	attempt := newSelfBypassDialAttempt(tracker)
-	dialContext := context.WithValue(ctx, selfBypassDialAttemptKey{}, attempt)
-	conn, err := dial(dialContext)
-	if err != nil {
-		attempt.cleanup()
-		return conn, err
-	}
-	if attempt.commit(conn) {
-		attempt.cleanup()
-	}
-	return conn, nil
 }
 
 func (d *DefaultDialer) dialSlowWithSelfBypass(dialer *tfo.Dialer, ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	conn := d.newSlowOpenConn(ctx, network, destination)
 	if d.selfBypassTracker() != nil || ebpfsocket.LocalSocketAssign(d.networkManager) {
 		conn.dialFunc = func(dialCtx context.Context, network, address string, payload []byte) (net.Conn, error) {
-			return d.dialWithSelfBypassRetry(dialCtx, network, func(attemptCtx context.Context) (net.Conn, error) {
-				return dialer.DialContext(attemptCtx, network, address, payload)
+			return d.dialWithSelfBypassRetry(network, func(controlFunc control.Func) (net.Conn, error) {
+				current := *dialer
+				appendSocketControl(&current.Dialer, controlFunc)
+				return current.DialContext(dialCtx, network, address, payload)
 			})
 		}
 	}

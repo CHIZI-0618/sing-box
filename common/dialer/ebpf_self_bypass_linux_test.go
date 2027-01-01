@@ -45,40 +45,6 @@ func TestSelfBypassLifecycleContract(t *testing.T) {
 	}
 }
 
-func TestAppendDialerControlPreservesControlContext(t *testing.T) {
-	var order []string
-	dialer := &net.Dialer{
-		ControlContext: func(context.Context, string, string, syscall.RawConn) error {
-			order = append(order, "base")
-			return nil
-		},
-	}
-	appendDialerControl(dialer, func(string, string, syscall.RawConn) error {
-		order = append(order, "extra")
-		return nil
-	})
-	if err := dialer.ControlContext(context.Background(), "tcp", "127.0.0.1:1", nil); err != nil {
-		t.Fatal(err)
-	}
-	if len(order) != 2 || order[0] != "extra" || order[1] != "base" {
-		t.Fatalf("unexpected control order: %v", order)
-	}
-
-	bindErr := errors.New("bind failed")
-	baseCalled := false
-	dialer.ControlContext = func(context.Context, string, string, syscall.RawConn) error {
-		baseCalled = true
-		return nil
-	}
-	appendDialerControl(dialer, func(string, string, syscall.RawConn) error { return bindErr })
-	if err := dialer.ControlContext(context.Background(), "tcp", "127.0.0.1:1", nil); !errors.Is(err, bindErr) {
-		t.Fatalf("unexpected control error: %v", err)
-	}
-	if baseCalled {
-		t.Fatal("base control must not register self-bypass after interface binding fails")
-	}
-}
-
 func TestUDPListenerControlIncludesUserspaceSelfBypass(t *testing.T) {
 	tracker, err := commonEBPF.NewSelfBypassWithCapacity(1)
 	if err != nil {
@@ -480,6 +446,16 @@ func TestDefaultDialerLazyTFOSelfBypassLifecycle(t *testing.T) {
 	assertTrackerCapacitySlot(t, tracker, true)
 }
 
+type observedCloseConn struct {
+	net.Conn
+	onClose func()
+}
+
+func (c *observedCloseConn) Close() error {
+	c.onClose()
+	return c.Conn.Close()
+}
+
 func TestSlowOpenConnCloseDuringDialUnregistersOnce(t *testing.T) {
 	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
@@ -505,6 +481,13 @@ func TestSlowOpenConnCloseDuringDialUnregistersOnce(t *testing.T) {
 	releaseDial := make(chan struct{})
 	closeHandlerEntered := make(chan struct{})
 	releaseCloseHandler := make(chan struct{})
+	var closeCalls atomic.Int32
+	onClose := func() {
+		if closeCalls.Add(1) == 1 {
+			close(closeHandlerEntered)
+			<-releaseCloseHandler
+		}
+	}
 	var dialTCPConn atomic.Pointer[net.TCPConn]
 	dialCtx, cancel := context.WithCancel(context.Background())
 	conn := &slowOpenConn{
@@ -526,17 +509,9 @@ func TestSlowOpenConnCloseDuringDialUnregistersOnce(t *testing.T) {
 			dialTCPConn.Store(c.(*net.TCPConn))
 			close(inDial)
 			<-releaseDial
-			return c, nil
+			return &observedCloseConn{Conn: c, onClose: onClose}, nil
 		},
 	}
-
-	var closeCalls atomic.Int32
-	conn.setCloseHandler(func(*net.TCPConn) {
-		if closeCalls.Add(1) == 1 {
-			close(closeHandlerEntered)
-			<-releaseCloseHandler
-		}
-	})
 
 	type writeResult struct {
 		n   int
@@ -627,11 +602,7 @@ func TestSlowOpenConnCloseDuringDialUnregistersOnce(t *testing.T) {
 	if _, err = tcpConn.Write([]byte("x")); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("expected underlying TCPConn to be closed, got %v", err)
 	}
-	// Also verify closeTCP directly is idempotent under repeated calls.
-	conn.closeTCP(tcpConn)
-	if got := closeCalls.Load(); got != 1 {
-		t.Fatalf("expected closeTCP to remain idempotent, got %d", got)
-	}
+
 }
 
 func TestSlowOpenConnWriteToOnCloseReturnsClosed(t *testing.T) {
