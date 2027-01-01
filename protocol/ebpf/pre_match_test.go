@@ -93,6 +93,9 @@ func TestStaticPacketRuleSet(t *testing.T) {
 		pure bool
 	}{
 		{`{"ip_cidr":"203.0.113.0/24"}`, true},
+		{`{"ip_cidr":"::/0"}`, true},
+		{`{"ip_cidr":"::ffff:0:0/96"}`, false},
+		{`{"source_ip_cidr":"192.0.2.0/24"}`, false},
 		{`{"ip_cidr":"203.0.113.0/24","invert":true}`, false},
 		{`{"ip_cidr":"203.0.113.0/24","port":443}`, false},
 		{`{"type":"logical","mode":"and","rules":[{"ip_cidr":"203.0.113.0/24"},{"port":443}]}`, false},
@@ -104,9 +107,9 @@ func TestStaticPacketRuleSet(t *testing.T) {
 		rules := packetTestRules(t, set, `{"rule_set":"geo","action":"bypass"}`)
 		p := compilePacketPolicy(rules, "in", true, true)
 		require.Len(t, p.sets, 1)
-		prefixes, pure := R.StaticDestinationPrefixes(p.sets[0])
+		sets, pure := R.StaticDestinationIPSets(p.sets[0])
 		require.Equal(t, tc.pure, pure)
-		require.Equal(t, tc.pure, len(prefixes) == 1)
+		require.Equal(t, tc.pure, len(sets) == 1)
 	}
 }
 
@@ -189,6 +192,8 @@ func TestStaticPacketRuleSetWithdrawal(t *testing.T) {
 		{`{"ip_cidr":"192.0.2.0/24","domain":"example.org"}`, ""},
 		{`{"ip_cidr":["192.0.2.0/24","::ffff:203.0.113.0/120"]}`, ""},
 		{`{"ip_cidr":"2001:db8::/32"}`, "2001:db8::/32"},
+		{`{"ip_cidr":"192.0.2.0/25"},{"ip_cidr":"192.0.2.128/25"}`, "192.0.2.0/24"},
+		{`{"ip_cidr":"192.0.2.0/25"},{"ip_cidr":"::ffff:203.0.113.0/120"}`, ""},
 	} {
 		var config option.RuleSet
 		require.NoError(t, json.UnmarshalContext(t.Context(), []byte(`{"type":"inline","tag":"geo","rules":[`+snapshot.rule+`]}`), &config))

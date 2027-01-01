@@ -10,7 +10,12 @@ import (
 	"testing"
 
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
+	"github.com/sagernet/sing-box/adapter"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
+	"github.com/sagernet/sing-box/option"
+	R "github.com/sagernet/sing-box/route/rule"
+	"github.com/sagernet/sing/common/json/badoption"
 )
 
 // TestRevertBypassCIDRBackendsRevertsMostRecentFirst proves the unwind order:
@@ -520,14 +525,43 @@ func BenchmarkDestinationRefresh(b *testing.B) {
 	for j := range policy {
 		policy[j] = commonEBPF.CIDRDecision{Action: commonEBPF.DecisionPass, Prefix: netip.PrefixFrom(netip.AddrFrom4([4]byte{20, byte(j >> 15), byte(j >> 7), byte(j << 1)}), 32)}
 	}
-	i := Inbound{localInitialDestinations: policy}
-	if err := i.refreshRuleSetsLocked(false, false); err != nil {
+	var rule option.DefaultHeadlessRule
+	for n := range policy {
+		rule.IPCIDR = append(rule.IPCIDR, (*badoption.Prefixable)(&policy[n].Prefix))
+	}
+	set, err := R.NewLocalRuleSet(b.Context(), nil, "geo", option.RuleSet{
+		Type: C.RuleSetTypeInline, InlineOptions: option.PlainRuleSet{Rules: []option.HeadlessRule{{Type: C.RuleTypeDefault, DefaultOptions: rule}}},
+	})
+	if err != nil {
 		b.Fatal(err)
 	}
-	for b.Loop() {
-		if err := i.refreshRuleSetsLocked(false, false); err != nil {
-			b.Fatal(err)
-		}
+	defer set.Close()
+	for _, mode := range []string{"static", "route", "explicit"} {
+		b.Run(mode, func(b *testing.B) {
+			var i Inbound
+			if mode == "static" {
+				i.localInitialDestinations = policy
+			} else {
+				i.localPolicy.BypassPrivateAddress = true
+				if _, err := i.compileActionPolicy(); err != nil {
+					b.Fatal(err)
+				}
+				if mode == "route" {
+					i.localBypassRules.addRouteSets([]adapter.RuleSet{set})
+				} else {
+					i.localBypassRules.ruleSets = []adapter.RuleSet{set}
+				}
+			}
+			if err := i.refreshRuleSetsLocked(false, false); err != nil || len(i.localBypassRules.policy) < len(policy) {
+				b.Fatal(err, len(i.localBypassRules.policy))
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := i.refreshRuleSetsLocked(false, false); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

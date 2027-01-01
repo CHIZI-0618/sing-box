@@ -245,12 +245,11 @@ func (i *Inbound) refreshSharedBypassRuleSetsLocked(startup bool) error {
 }
 func (i *Inbound) refreshRuleSetsLocked(shared, startup bool) error {
 	state, name, initial := i.ruleSetScope(shared)
-	var explicit netipx.IPSetBuilder
-	var routes [][]netip.Prefix
+	var explicit, routes []*netipx.IPSet
 	for _, ruleSet := range state.ruleSets {
 		if slices.Contains(state.routeSets, ruleSet.Name()) {
-			if pure, ok := R.StaticDestinationPrefixes(ruleSet); ok {
-				routes = append(routes, pure)
+			if pure, ok := R.StaticDestinationIPSets(ruleSet); ok {
+				routes = append(routes, pure...)
 			} else if i.logger != nil {
 				i.logger.Debug("skip non-static route bypass rule-set: ", ruleSet.Name())
 			}
@@ -260,27 +259,18 @@ func (i *Inbound) refreshRuleSetsLocked(shared, startup bool) error {
 		if startup && len(ipSets) == 0 {
 			i.logger.Warn(name, ": no destination IP CIDR rules found in rule-set: ", ruleSet.Name())
 		}
-		for _, ipSet := range ipSets {
-			explicit.AddSet(ipSet)
-		}
+		explicit = append(explicit, ipSets...)
 	}
-	// Capture explicit inputs once. Retrying must not mix two revisions of
-	// a file-backed set or discard user-configured passes.
-	builder := &explicit
+	// Keep the explicit inputs for rollback without cloning a large
+	// builder or re-reading a file-backed set at a different revision.
 	optional := len(routes) != 0 || len(initial) > len(state.explicit) && len(i.preMatch.destinations) != 0
-	if optional {
-		builder = explicit.Clone()
-		for _, prefixes := range routes {
-			addDynamicPrefixes(builder, prefixes)
-		}
-	}
-	policy, err := compileDestinationPassSet(builder, initial)
+	policy, err := destinationSnapshot(append(explicit, routes...), initial, state.policy)
 	if err != nil {
 		return err
 	}
 	err = i.applyRuleSetPolicyLocked(shared, policy)
 	if optional && errors.Is(err, commonEBPF.ErrPolicyCapacity) && !state.inconsistent {
-		policy, err = compileDestinationPassSet(&explicit, state.explicit)
+		policy, err = destinationSnapshot(explicit, state.explicit, state.policy)
 		if err == nil {
 			err = i.applyRuleSetPolicyLocked(shared, policy)
 		}
@@ -339,7 +329,7 @@ func (i *Inbound) sharedStartingPolicy() ([]commonEBPF.CIDRDecision, error) {
 	if policy := i.sharedDestinationPolicy.Load(); policy != nil {
 		return *policy, nil
 	}
-	return compileDestinationPassSet(new(netipx.IPSetBuilder), i.sharedInitialDestinations)
+	return destinationSnapshot(nil, i.sharedInitialDestinations, nil)
 }
 
 func (i *Inbound) applyRuleSetPolicyToBackends(state *bypassRuleSetState, name string, policy []commonEBPF.CIDRDecision, targets []bypassPolicyBackend) error {
@@ -378,17 +368,23 @@ func (i *Inbound) applyRuleSetPolicyToBackends(state *bypassRuleSetState, name s
 	return nil
 }
 
-func addDynamicPrefixes(builder *netipx.IPSetBuilder, prefixes []netip.Prefix) {
-	for _, prefix := range prefixes {
-		if prefix.IsValid() {
-			builder.AddPrefix(prefix.Masked())
+// Reuse the last confirmed static snapshot only after an exact comparison.
+// Always pass the result through backend reconciliation, including on retries.
+func destinationSnapshot(sets []*netipx.IPSet, static, confirmed []commonEBPF.CIDRDecision) ([]commonEBPF.CIDRDecision, error) {
+	if len(sets) == 0 && confirmed != nil && slices.Equal(static, confirmed) {
+		return confirmed, nil
+	}
+	var builder netipx.IPSetBuilder
+	// Leave the first normalized set out of the builder. In the common
+	// case only the small static policy needs sorting and normalization.
+	var primary *netipx.IPSet
+	for _, set := range sets {
+		if primary == nil {
+			primary = set
+		} else {
+			builder.AddSet(set)
 		}
 	}
-}
-
-// Combine static passes with the rule sets before canonicalizing. Never
-// convert an intercept or an invalid static decision into a bypass.
-func compileDestinationPassSet(builder *netipx.IPSetBuilder, static []commonEBPF.CIDRDecision) ([]commonEBPF.CIDRDecision, error) {
 	for _, decision := range static {
 		if decision.Action != commonEBPF.DecisionPass || !decision.Prefix.IsValid() {
 			return nil, E.New("invalid eBPF destination pass decision")
@@ -399,10 +395,45 @@ func compileDestinationPassSet(builder *netipx.IPSetBuilder, static []commonEBPF
 	if err != nil {
 		return nil, E.Cause(err, "compile eBPF bypass CIDR decisions")
 	}
-	canonical := set.Prefixes()
-	decisions := make([]commonEBPF.CIDRDecision, 0, len(canonical))
-	for _, prefix := range canonical {
-		decisions = append(decisions, commonEBPF.CIDRDecision{Prefix: prefix, Action: commonEBPF.DecisionPass})
+	var ranges []netipx.IPRange
+	if primary != nil {
+		ranges = primary.Ranges()
 	}
-	return decisions, nil
+	return destinationPassRanges(ranges, set.Ranges()), nil
+}
+
+// Merge two sorted, disjoint-within-each-set range lists as they are
+// expanded. Coalesce adjacent ranges too, so the result has the same
+// minimal prefix cover as IPSetBuilder, including at map capacity.
+func destinationPassRanges(a, b []netipx.IPRange) []commonEBPF.CIDRDecision {
+	decisions := make([]commonEBPF.CIDRDecision, 0, len(a)+len(b))
+	var prefixes []netip.Prefix
+	var pending netipx.IPRange
+	flush := func() {
+		prefixes = pending.AppendPrefixes(prefixes[:0])
+		for _, prefix := range prefixes {
+			decisions = append(decisions, commonEBPF.CIDRDecision{Prefix: prefix, Action: commonEBPF.DecisionPass})
+		}
+	}
+	for len(a)+len(b) > 0 {
+		if len(a) == 0 || len(b) > 0 && b[0].From().Less(a[0].From()) {
+			a, b = b, a
+		}
+		next := a[0]
+		a = a[1:]
+		if pending.IsValid() {
+			if pending.Overlaps(next) || pending.To().Next() == next.From() {
+				if pending.To().Less(next.To()) {
+					pending = netipx.IPRangeFrom(pending.From(), next.To())
+				}
+				continue
+			}
+			flush()
+		}
+		pending = next
+	}
+	if pending.IsValid() {
+		flush()
+	}
+	return decisions
 }

@@ -119,11 +119,16 @@ func TestCompileProcessUIDPolicyUsesExcludeActionsByDefault(t *testing.T) {
 
 func TestCombineDestinationDecisionsRetainsStaticPasses(t *testing.T) {
 	var builder netipx.IPSetBuilder
-	addDynamicPrefixes(&builder, []netip.Prefix{{}, netip.MustParsePrefix("203.0.113.1/25"), netip.MustParsePrefix("203.0.113.128/25")})
-	combined, err := compileDestinationPassSet(&builder, []commonEBPF.CIDRDecision{
+	builder.AddPrefix(netip.MustParsePrefix("203.0.113.1/25"))
+	builder.AddPrefix(netip.MustParsePrefix("203.0.113.128/25"))
+	set, err := builder.IPSet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	combined, err := destinationSnapshot([]*netipx.IPSet{set}, []commonEBPF.CIDRDecision{
 		{Prefix: netip.MustParsePrefix("192.168.0.0/16"), Action: commonEBPF.DecisionPass},
 		{Prefix: netip.MustParsePrefix("203.0.113.0/26"), Action: commonEBPF.DecisionPass},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,9 +231,7 @@ func BenchmarkCombineDestination(b *testing.B) {
 	}
 	static := []commonEBPF.CIDRDecision{{Prefix: netip.MustParsePrefix("203.0.113.0/24"), Action: commonEBPF.DecisionPass}}
 	for b.Loop() {
-		var builder netipx.IPSetBuilder
-		builder.AddSet(set)
-		policy, err := compileDestinationPassSet(&builder, static)
+		policy, err := destinationSnapshot([]*netipx.IPSet{set}, static, nil)
 		if err != nil || len(policy) != 1025 {
 			b.Fatal(len(policy), err)
 		}
@@ -240,8 +243,50 @@ func TestRejectInvalidStaticDestinationPasses(t *testing.T) {
 		{Action: commonEBPF.DecisionPass},
 		{Action: commonEBPF.DecisionIntercept, Prefix: netip.MustParsePrefix("2001:db8::/32")},
 	} {
-		if _, err := compileDestinationPassSet(new(netipx.IPSetBuilder), []commonEBPF.CIDRDecision{decision}); err == nil {
+		if _, err := destinationSnapshot(nil, []commonEBPF.CIDRDecision{decision}, nil); err == nil {
 			t.Fatalf("accepted %+v", decision)
+		}
+	}
+}
+
+func TestDestinationSnapshotMatchesIPSet(t *testing.T) {
+	// Exercise every split across inputs, including nested and adjacent
+	// ranges, a family transition and the last address of each family.
+	ranges := []string{
+		"192.0.2.3-192.0.2.9", "192.0.2.5-192.0.2.7", "192.0.2.10-192.0.2.15",
+		"192.0.2.14-192.0.2.26", "255.255.255.255-255.255.255.255",
+		"::-::1", "2001:db8::1-2001:db8::33", "2001:db8::34-2001:db8::ff",
+		"ffff:ffff:ffff:ffff:ffff:ffff:ffff:fffe-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+	}
+	for mask := 0; mask < 1<<len(ranges); mask++ {
+		var builders [2]netipx.IPSetBuilder
+		var reference netipx.IPSetBuilder
+		for n, raw := range ranges {
+			r := netipx.MustParseIPRange(raw)
+			builders[mask>>n&1].AddRange(r)
+			reference.AddRange(r)
+		}
+		sets := make([]*netipx.IPSet, 2)
+		for n := range builders {
+			set, err := builders[n].IPSet()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sets[n] = set
+		}
+		expected, err := reference.IPSet()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := destinationSnapshot(sets, nil, nil)
+		want := expected.Prefixes()
+		if err != nil || len(got) != len(want) {
+			t.Fatal(mask, got, err)
+		}
+		for n, p := range want {
+			if got[n].Prefix != p || got[n].Action != commonEBPF.DecisionPass {
+				t.Fatalf("split %d entry %d: %v, want pass %v", mask, n, got[n], p)
+			}
 		}
 	}
 }

@@ -7,6 +7,8 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	N "github.com/sagernet/sing/common/network"
+
+	"go4.org/netipx"
 )
 
 // StaticPacketMatch describes a single group of alternatives after restricting
@@ -96,9 +98,9 @@ func StaticPacketConditions(raw adapter.Rule, inbound string) (StaticPacketMatch
 	return m, groups == 1
 }
 
-// StaticDestinationPrefixes validates and extracts the same immutable snapshot.
+// StaticDestinationIPSets validates and extracts the same immutable snapshot.
 // ExtractIPSet alone loses inversion, logical operators and other conditions.
-func StaticDestinationPrefixes(set adapter.RuleSet) ([]netip.Prefix, bool) {
+func StaticDestinationIPSets(set adapter.RuleSet) ([]*netipx.IPSet, bool) {
 	provider, ok := set.(ruleSetContentProvider)
 	if !ok {
 		return nil, false
@@ -107,7 +109,7 @@ func StaticDestinationPrefixes(set adapter.RuleSet) ([]netip.Prefix, bool) {
 	if content == nil || len(content.rules) == 0 {
 		return nil, false
 	}
-	var prefixes []netip.Prefix
+	sets := make([]*netipx.IPSet, 0, len(content.rules))
 	for _, raw := range content.rules {
 		r, ok := raw.(*DefaultHeadlessRule)
 		if !ok || r.invert || len(r.allItems) != 1 {
@@ -117,23 +119,31 @@ func StaticDestinationPrefixes(set adapter.RuleSet) ([]netip.Prefix, bool) {
 		if !ok || item.isSource {
 			return nil, false
 		}
-		entries, ok := staticPacketPrefixes(item)
-		if !ok {
+		ips := item.ipSet.IPSet()
+		// The common case needs no prefix expansion. For a set containing
+		// the mapped block, check its actual canonical prefixes: ::/0 is safe.
+		if ips.OverlapsPrefix(mappedIPv4Block) && hasMappedPrefix(ips.Prefixes()) {
 			return nil, false
 		}
-		prefixes = append(prefixes, entries...)
+		sets = append(sets, ips)
 	}
-	return prefixes, true
+	return sets, true
 }
+
+var mappedIPv4Block = netip.MustParsePrefix("::ffff:0:0/96")
 
 // The route matcher keeps IPv4 and IPv6 separate. The packet policy
 // unmaps mapped addresses, which would broaden a mapped IPv6 rule to IPv4.
 func staticPacketPrefixes(item *IPCIDRItem) ([]netip.Prefix, bool) {
 	prefixes := item.ipSet.Prefixes()
+	return prefixes, !hasMappedPrefix(prefixes)
+}
+
+func hasMappedPrefix(prefixes []netip.Prefix) bool {
 	for _, prefix := range prefixes {
 		if prefix.Addr().Is4In6() {
-			return nil, false
+			return true
 		}
 	}
-	return prefixes, true
+	return false
 }
