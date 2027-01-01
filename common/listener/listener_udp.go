@@ -81,19 +81,6 @@ func (l *Listener) ListenUDPWithConfig(listenConfig net.ListenConfig) (net.Packe
 	return udpConn, nil
 }
 
-// ListenUDPForTransport lets the transport close its wrapper before the
-// listener shuts down. Both owners share the bound socket's registration.
-func (l *Listener) ListenUDPForTransport(config net.ListenConfig, wrap func(*net.UDPConn) net.PacketConn) (net.PacketConn, error) {
-	conn, err := l.ListenUDPWithConfig(config)
-	if err != nil {
-		return nil, err
-	}
-	if wrap != nil {
-		conn = wrap(l.udpConn)
-	}
-	return l.bindUDPTransport(conn), nil
-}
-
 func (l *Listener) ListenPacket(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, error) {
 	packetConn, cleanup, err := l.ListenPacketWithCleanup(listenConfig, ctx, network, address)
 	if err != nil {
@@ -103,13 +90,8 @@ func (l *Listener) ListenPacket(listenConfig net.ListenConfig, ctx context.Conte
 	return packetConn, nil
 }
 
-// ListenPacketWithCleanup binds a packet socket like ListenPacket, but returns
-// any eBPF self-bypass cleanup callback directly to the caller instead of
-// binding its lifetime to Listener.Close. Callers that close short-lived or
-// session-scoped UDP sockets before Listener.Close should invoke cleanup before
-// closing the socket so the cookie is unregistered while the FD is still open.
-func (l *Listener) ListenPacketWithCleanup(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, func(), error) {
-	packetConn, err := ListenNetworkNamespace[net.PacketConn](l.ctx, l.listenOptions.NetNs, func() (net.PacketConn, error) {
+func (l *Listener) listenPacket(listenConfig net.ListenConfig, ctx context.Context, network string, address string) (net.PacketConn, error) {
+	return ListenNetworkNamespace[net.PacketConn](l.ctx, l.listenOptions.NetNs, func() (net.PacketConn, error) {
 		listenConfig.Control = control.Append(listenConfig.Control, control.UDPSocketBuffer(UDPSocketBufferSize()))
 		if l.listenOptions.BindInterface != "" {
 			listenConfig.Control = control.Append(listenConfig.Control, l.bindInterfaceFunc())
@@ -122,15 +104,6 @@ func (l *Listener) ListenPacketWithCleanup(listenConfig net.ListenConfig, ctx co
 		}
 		return listenConfig.ListenPacket(ctx, network, address)
 	})
-	if err != nil {
-		return nil, nil, err
-	}
-	cleanup, err := l.registerUDP(packetConn)
-	if err != nil {
-		_ = packetConn.Close()
-		return nil, nil, err
-	}
-	return packetConn, cleanup, nil
 }
 
 func (l *Listener) UDPAddr() M.Socksaddr {
