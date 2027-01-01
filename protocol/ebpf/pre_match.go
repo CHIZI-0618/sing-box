@@ -3,6 +3,7 @@
 package ebpf
 
 import (
+	"fmt"
 	"net/netip"
 	"slices"
 
@@ -14,61 +15,77 @@ import (
 )
 
 type packetPolicy struct {
-	ports        []commonEBPF.PortDecision
-	portEnds     []int
-	destinations []netip.Prefix
-	sources      []netip.Prefix
-	sourceMAC    []commonEBPF.MACAddress
-	sets         []adapter.RuleSet
+	tcpStop, udpStop string
+	rawPorts         int
+	ports            []commonEBPF.PortDecision
+	portEnds         []int
+	destinations     []netip.Prefix
+	sources          []netip.Prefix
+	sourceMAC        []commonEBPF.MACAddress
+	sets             []adapter.RuleSet
 }
 
-// Compile only an ordered prefix. An unresolved predicate (including sniff),
-// a destination override or any other action can change every later verdict.
+// A rule can block a later verdict only on a transport it may match.
+// Prefix maps have no protocol dimension, so require both the original
+// enabled set and the remaining safe transports to be covered.
 func compilePacketPolicy(rules []adapter.Rule, tag string, tcp, udp bool) packetPolicy {
 	var p packetPolicy
 	seen := make(map[portKey]bool)
 	var hasDrop bool
-	for _, rule := range rules {
-		match, ok := R.StaticPacketConditions(rule, tag)
-		if !ok {
+	activeTCP, activeUDP := tcp, udp
+	for index, rule := range rules {
+		if !activeTCP && !activeUDP {
 			break
 		}
-		if !(tcp && match.TCP || udp && match.UDP) {
+		match, ok := R.StaticPacketConditions(rule, tag)
+		onTCP, onUDP := activeTCP && match.TCP, activeUDP && match.UDP
+		if !onTCP && !onUDP {
+			continue
+		}
+		stop := func(reason string) {
+			detail := fmt.Sprintf("rule[%d] %s", index, reason)
+			if onTCP {
+				activeTCP = false
+				p.tcpStop = detail
+			}
+			if onUDP {
+				activeUDP = false
+				p.udpStop = detail
+			}
+		}
+		if !ok {
+			stop("unresolved conditions")
 			continue
 		}
 		drop := false
 		switch action := rule.Action().(type) {
 		case *R.RuleActionBypass:
 			if action.Outbound != "" || action.OverrideAddress.IsValid() || action.OverridePort != 0 {
-				return p
+				stop("bypass override")
+				continue
 			}
 		case *R.RuleActionReject:
-			// Default reject is stateful and can send a reset. Only an explicit
-			// silent drop has the same effect as TC_ACT_SHOT. Source conditions
-			// and mutable sets may not be representable on every active path.
 			if action.Method != C.RuleActionRejectMethodDrop || len(match.Ports) == 0 ||
 				len(p.sets)+len(p.sources)+len(p.sourceMAC) != 0 {
-				return p
+				stop("userspace rejection")
+				continue
 			}
 			drop = true
-			hasDrop = true
 		default:
-			return p
+			stop("userspace action")
+			continue
 		}
 		if len(match.Ports) > 0 {
-			if !p.addPorts(match, tcp, udp, drop, seen) {
-				break
+			if !p.addPorts(match, onTCP, onUDP, drop, seen) {
+				stop("port capacity")
+			} else if drop {
+				hasDrop = true
 			}
 			continue
 		}
-		// Destination pass prefixes precede selected port drops in the
-		// kernel. A later prefix must never override an earlier drop.
-		if hasDrop {
-			break
-		}
-		// The prefix maps have no protocol dimension.
-		if tcp && !match.TCP || udp && !match.UDP {
-			break
+		if hasDrop || tcp != onTCP || udp != onUDP {
+			stop("unscoped prefix or earlier drop")
+			continue
 		}
 		p.destinations = append(p.destinations, match.Destination...)
 		if match.Private {
@@ -84,7 +101,8 @@ func compilePacketPolicy(rules []adapter.Rule, tag string, tcp, udp bool) packet
 		if len(match.SourceMAC) > 0 {
 			addresses, err := parseSharedMACAddresses("source_mac_address", match.SourceMAC)
 			if err != nil {
-				break
+				stop("source MAC")
+				continue
 			}
 			p.sourceMAC = append(p.sourceMAC, addresses...)
 		}
@@ -99,8 +117,13 @@ type portKey struct {
 }
 
 func (p *packetPolicy) addPorts(match R.StaticPacketMatch, tcp, udp, drop bool, seen map[portKey]bool) bool {
+	width := 1
+	if tcp && udp {
+		width = 2
+	}
 	ranges := make([]portRange, 0, len(match.Ports))
 	for _, pair := range match.Ports {
+		p.rawPorts += max(0, int(pair[1])-int(pair[0])+1) * width
 		ranges = append(ranges, portRange{Start: pair[0], End: pair[1]})
 	}
 	ranges = mergePortRanges(ranges)
@@ -155,7 +178,7 @@ func (p *packetPolicy) addPorts(match R.StaticPacketMatch, tcp, udp, drop bool, 
 	return true
 }
 
-func (p packetPolicy) apply(scope *commonEBPF.ActionScope, shared, tc bool) {
+func (p packetPolicy) apply(scope *commonEBPF.ActionScope, shared, allowDrop bool) {
 	for _, prefix := range p.destinations {
 		scope.DestinationCIDR = append(scope.DestinationCIDR, commonEBPF.CIDRDecision{Prefix: prefix, Action: commonEBPF.DecisionPass})
 	}
@@ -183,7 +206,7 @@ func (p packetPolicy) apply(scope *commonEBPF.ActionScope, shared, tc bool) {
 				continue
 			}
 			// Earlier decisions already shadow later bypasses, even on cgroup.
-			if !tc && entry.DropIfSelected {
+			if !allowDrop && entry.DropIfSelected {
 				continue
 			}
 			// Inbound selectors consume capacity too. Keep earlier rules

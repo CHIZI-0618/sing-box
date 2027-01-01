@@ -73,7 +73,6 @@ func TestStaticPacketBarrier(t *testing.T) {
 	for _, first := range []string{
 		`{"domain_suffix":"example.cn","action":"route","outbound":"proxy"}`,
 		`{"ip_cidr":"192.0.2.0/24","port":443,"action":"bypass"}`,
-		`{"ip_cidr":"192.0.2.0/24","network":"udp","action":"bypass"}`,
 		`{"port":80,"invert":true,"action":"bypass"}`,
 		`{"port":80,"override_port":123,"action":"bypass"}`,
 		`{"port":80,"outbound":"direct","action":"bypass"}`,
@@ -221,6 +220,7 @@ func TestStaticPortPolicyMatchesOrderedRouter(t *testing.T) {
 			metadata := adapter.InboundContext{Inbound: "in", Network: network, Destination: M.Socksaddr{Addr: netip.MustParseAddr("203.0.113.1"), Port: port}}
 			var matched, drop bool
 			for _, rule := range rules {
+				metadata.ResetRuleCache()
 				if rule.Match(&metadata) {
 					matched = true
 					_, drop = rule.Action().(*R.RuleActionReject)
@@ -272,4 +272,27 @@ func TestStaticPacketDistinctPortBudget(t *testing.T) {
 	appendPortDecisions(&scope, []portRange{{Start: 1000, End: 1500}}, dnsModeHijack, true, true)
 	p.apply(&scope, false, true)
 	require.Len(t, scope.DestinationPort, 3204)
+}
+
+func TestStaticPacketTransportBarriers(t *testing.T) {
+	for _, first := range []string{
+		`{"network":"udp","action":"sniff"}`,
+		`{"network":"udp","domain_suffix":"example.org","action":"route","outbound":"out"}`,
+		`{"network":"udp","ip_cidr":"192.0.2.0/24","action":"bypass"}`,
+		`{"network":"udp","port_range":"1:65535","action":"bypass"}`,
+		`{"network":"udp","port":80,"action":"reject"}`,
+	} {
+		rules := packetTestRules(t, nil, first, `{"port":443,"action":"bypass"}`, `{"ip_cidr":"203.0.113.0/24","action":"bypass"}`, `{"port":80,"action":"bypass"}`)
+		p := compilePacketPolicy(rules, "in", true, true)
+		require.Empty(t, p.destinations, first)
+		require.Len(t, p.ports, 1, first)
+		require.EqualValues(t, commonEBPF.ProtocolTCP, p.ports[0].Protocol)
+		require.EqualValues(t, 443, p.ports[0].Port)
+		require.NotEmpty(t, p.udpStop)
+	}
+	for _, first := range []string{`{"network":"tcp","action":"sniff"}`, `{"network":"tcp","port":80,"action":"sniff"}`} {
+		p := compilePacketPolicy(packetTestRules(t, nil, first, `{"port":443,"action":"bypass"}`), "in", true, true)
+		require.Len(t, p.ports, 1)
+		require.EqualValues(t, commonEBPF.ProtocolUDP, p.ports[0].Protocol)
+	}
 }

@@ -196,7 +196,14 @@ func (i *Inbound) compilePacketActions() (commonEBPF.CompiledPolicy, error) {
 	}
 	i.localInitialDestinations = destinationPassDecisions(policy.Local.DestinationCIDR)
 	i.sharedInitialDestinations = destinationPassDecisions(policy.Shared.DestinationCIDR)
-	return commonEBPF.CompileActionPolicy(policy)
+	compiled, err := commonEBPF.CompileActionPolicy(policy)
+	if err == nil && i.logger != nil {
+		i.logger.Debug("static eBPF pre-match: tcp stop=", i.preMatch.tcpStop, ", udp stop=", i.preMatch.udpStop,
+			", route port keys raw=", i.preMatch.rawPorts, ", unique=", len(i.preMatch.ports),
+			", total port keys local=", len(policy.Local.DestinationPort), ", shared=", len(policy.Shared.DestinationPort),
+			", capacity per scope=", commonEBPF.TCPolicyPortCapacity)
+	}
+	return compiled, err
 }
 
 // fakeIPPrefixesForScope keeps FakeIP force-intercept entries only when a

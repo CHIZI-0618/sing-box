@@ -23,12 +23,12 @@ type StaticPacketMatch struct {
 }
 
 // StaticPacketConditions inspects the actual compiled rule. A false result
-// means the rule may match and requires normal routing. A known result with
+// means the rule needs normal routing on the indicated transports. A known result with
 // neither network selected cannot affect TCP or UDP on this inbound.
 func StaticPacketConditions(raw adapter.Rule, inbound string) (StaticPacketMatch, bool) {
 	r, ok := raw.(*DefaultRule)
 	if !ok || r.invert {
-		return StaticPacketMatch{}, false
+		return StaticPacketMatch{TCP: true, UDP: true}, false
 	}
 	m := StaticPacketMatch{TCP: true, UDP: true}
 	for _, item := range r.items {
