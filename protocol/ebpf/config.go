@@ -374,6 +374,10 @@ func parsePortRanges(name string, ports []uint16, ranges []string) ([]portRange,
 		}
 		result = append(result, portRange{Start: uint16(start), End: uint16(end)})
 	}
+	return mergePortRanges(result), nil
+}
+
+func mergePortRanges(result []portRange) []portRange {
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].Start != result[j].Start {
 			return result[i].Start < result[j].Start
@@ -390,7 +394,7 @@ func parsePortRanges(name string, ports []uint16, ranges []string) ([]portRange,
 			merged[len(merged)-1].End = current.End
 		}
 	}
-	return merged, nil
+	return merged
 }
 
 func normalizeSharedOptions(options option.EBPFSharedOptions) (option.EBPFSharedOptions, error) {

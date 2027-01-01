@@ -26,6 +26,7 @@ type packetPolicy struct {
 // a destination override or any other action can change every later verdict.
 func compilePacketPolicy(rules []adapter.Rule, tag string, tcp, udp bool) packetPolicy {
 	var p packetPolicy
+	seen := make(map[portKey]bool)
 	var hasDrop bool
 	for _, rule := range rules {
 		match, ok := R.StaticPacketConditions(rule, tag)
@@ -55,7 +56,7 @@ func compilePacketPolicy(rules []adapter.Rule, tag string, tcp, udp bool) packet
 			return p
 		}
 		if len(match.Ports) > 0 {
-			if !p.addPorts(match, tcp, udp, drop) {
+			if !p.addPorts(match, tcp, udp, drop, seen) {
 				break
 			}
 			continue
@@ -92,31 +93,63 @@ func compilePacketPolicy(rules []adapter.Rule, tag string, tcp, udp bool) packet
 	return p
 }
 
-func (p *packetPolicy) addPorts(match R.StaticPacketMatch, tcp, udp, drop bool) bool {
-	start := len(p.ports)
+type portKey struct {
+	protocol uint8
+	port     uint16
+}
+
+func (p *packetPolicy) addPorts(match R.StaticPacketMatch, tcp, udp, drop bool, seen map[portKey]bool) bool {
+	ranges := make([]portRange, 0, len(match.Ports))
+	for _, pair := range match.Ports {
+		ranges = append(ranges, portRange{Start: pair[0], End: pair[1]})
+	}
+	ranges = mergePortRanges(ranges)
+	var protocols []uint8
+	if tcp && match.TCP {
+		protocols = append(protocols, commonEBPF.ProtocolTCP)
+	}
+	if udp && match.UDP {
+		protocols = append(protocols, commonEBPF.ProtocolUDP)
+	}
+	// No single interval can have more unique keys than the entire
+	// budget, even if all earlier decisions fall inside it.
+	total := 0
+	for _, r := range ranges {
+		total += max(0, int(r.End)-max(1, int(r.Start))+1)
+		if r.Start <= 53 && r.End >= 53 {
+			total--
+		}
+	}
+	if total*len(protocols) > commonEBPF.TCPolicyPortCapacity {
+		return false
+	}
 	action := commonEBPF.DecisionPass
 	if drop {
 		action = commonEBPF.DecisionIntercept
 	}
-	for _, interval := range match.Ports {
-		for n := max(1, int(interval[0])); n <= int(interval[1]); n++ {
-			// Inbound DNS policy owns port 53 on both transports.
+	start := len(p.ports)
+	for _, r := range ranges {
+		for n := max(1, int(r.Start)); n <= int(r.End); n++ {
 			if n == 53 {
 				continue
 			}
-			if tcp && match.TCP {
-				p.ports = append(p.ports, commonEBPF.PortDecision{Protocol: commonEBPF.ProtocolTCP, Port: uint16(n), Action: action, DropIfSelected: drop})
-			}
-			if udp && match.UDP {
-				p.ports = append(p.ports, commonEBPF.PortDecision{Protocol: commonEBPF.ProtocolUDP, Port: uint16(n), Action: action, DropIfSelected: drop})
-			}
-			if len(p.ports) > commonEBPF.TCPolicyPortCapacity {
-				p.ports = p.ports[:start]
-				return false
+			for _, proto := range protocols {
+				key := portKey{proto, uint16(n)}
+				if seen[key] {
+					continue
+				}
+				if len(p.ports) == commonEBPF.TCPolicyPortCapacity {
+					p.ports = p.ports[:start]
+					return false
+				}
+				p.ports = append(p.ports, commonEBPF.PortDecision{Protocol: proto, Port: uint16(n), Action: action, DropIfSelected: drop})
 			}
 		}
 	}
-	if len(p.ports) != start {
+	if len(p.ports) > start {
+		for _, entry := range p.ports[start:] {
+			seen[portKey{entry.Protocol, entry.Port}] = true
+		}
 		p.portEnds = append(p.portEnds, len(p.ports))
 	}
 	return true
@@ -137,24 +170,19 @@ func (p packetPolicy) apply(scope *commonEBPF.ActionScope, shared, tc bool) {
 	if len(p.ports) == 0 {
 		return
 	}
-	type key struct {
-		protocol uint8
-		port     uint16
-	}
-	seen := make(map[key]bool, len(scope.DestinationPort)+len(p.ports))
+	seen := make(map[portKey]bool, len(scope.DestinationPort))
 	for _, entry := range scope.DestinationPort {
-		seen[key{entry.Protocol, entry.Port}] = true
+		seen[portKey{entry.Protocol, entry.Port}] = true
 	}
 	start := 0
 	for _, end := range p.portEnds {
 		before := len(scope.DestinationPort)
 		for _, entry := range p.ports[start:end] {
-			k := key{entry.Protocol, entry.Port}
+			k := portKey{entry.Protocol, entry.Port}
 			if seen[k] {
 				continue
 			}
-			// A skipped drop on cgroup must still shadow later bypasses.
-			seen[k] = true
+			// Earlier decisions already shadow later bypasses, even on cgroup.
 			if !tc && entry.DropIfSelected {
 				continue
 			}

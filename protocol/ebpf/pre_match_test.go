@@ -257,3 +257,19 @@ func TestStaticPacketMappedPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestStaticPacketDistinctPortBudget(t *testing.T) {
+	rules := packetTestRules(t, nil,
+		`{"port_range":["1000:2499","1500:2499"],"port":[1000,2000],"action":"bypass"}`,
+		`{"port_range":"1000:2499","action":"reject","method":"drop"}`,
+		`{"port_range":"2499:2600","action":"bypass"}`)
+	p := compilePacketPolicy(rules, "in", true, true)
+	require.Equal(t, []int{3000, 3202}, p.portEnds)
+	for _, entry := range p.ports {
+		require.False(t, entry.DropIfSelected)
+	}
+	var scope commonEBPF.ActionScope
+	appendPortDecisions(&scope, []portRange{{Start: 1000, End: 1500}}, dnsModeHijack, true, true)
+	p.apply(&scope, false, true)
+	require.Len(t, scope.DestinationPort, 3204)
+}
