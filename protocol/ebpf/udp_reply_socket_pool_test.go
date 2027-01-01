@@ -23,26 +23,26 @@ func TestUDPReplySocketPoolReusesWriterAndRunsCleanup(t *testing.T) {
 		return socket, func() { cleaned.Add(1) }, err
 	}
 	destination := netip.MustParseAddrPort("203.0.113.1:53")
-	first, release, err := pool.get(destination, create)
-	if err != nil {
+	var first *udpReplySocketEntry
+	if err := pool.use(destination, create, func(entry *udpReplySocketEntry) {
+		first = entry
+	}); err != nil {
 		t.Fatal(err)
 	}
-	release()
-	second, release, err := pool.get(destination, create)
-	if err != nil {
+	if err := pool.use(destination, create, func(second *udpReplySocketEntry) {
+		if first != second || first.writer == nil || first.writer != second.writer {
+			t.Fatal("reply socket entry or packet batch writer was not reused")
+		}
+	}); err != nil {
 		t.Fatal(err)
 	}
-	release()
-	if first != second || first.writer == nil || first.writer != second.writer {
-		t.Fatal("reply socket entry or packet batch writer was not reused")
-	}
-	if err = pool.reset(); err != nil {
+	if err := pool.reset(); err != nil {
 		t.Fatal(err)
 	}
 	if cleaned.Load() != 1 {
 		t.Fatalf("cleanup count after reset = %d, want 1", cleaned.Load())
 	}
-	if err = pool.close(); err != nil {
+	if err := pool.close(); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -50,20 +50,22 @@ func TestUDPReplySocketPoolReusesWriterAndRunsCleanup(t *testing.T) {
 func TestUDPReplySocketPoolPreservesCapacityPolicy(t *testing.T) {
 	pool := udpReplySocketPool{capacity: 2}
 	defer pool.close()
-	var releases []func()
-	for port := uint16(1); port <= 2; port++ {
-		_, release, err := pool.get(netip.AddrPortFrom(netip.MustParseAddr("203.0.113.1"), port), newLoopbackUDPSocket)
+	addr := netip.MustParseAddr("203.0.113.1")
+	err := pool.use(netip.AddrPortFrom(addr, 1), newLoopbackUDPSocket, func(*udpReplySocketEntry) {
+		err := pool.use(netip.AddrPortFrom(addr, 2), newLoopbackUDPSocket, func(*udpReplySocketEntry) {
+			err := pool.use(netip.AddrPortFrom(addr, 3), newLoopbackUDPSocket, func(*udpReplySocketEntry) {
+				t.Fatal("borrowed a third socket at capacity")
+			})
+			if !errors.Is(err, errUDPReplySocketCapacity) {
+				t.Fatalf("capacity error = %v", err)
+			}
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		releases = append(releases, release)
-	}
-	_, _, err := pool.get(netip.MustParseAddrPort("203.0.113.1:3"), newLoopbackUDPSocket)
-	if !errors.Is(err, errUDPReplySocketCapacity) {
-		t.Fatalf("capacity error = %v", err)
-	}
-	for _, release := range releases {
-		release()
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	snapshot := pool.snapshot()
 	if snapshot.Count != 2 || snapshot.Peak != 2 || snapshot.CapacityRejected != 1 {

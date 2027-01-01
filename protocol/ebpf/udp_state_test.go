@@ -4,6 +4,7 @@ package ebpf
 
 import (
 	"bytes"
+	"errors"
 	"net"
 	"net/netip"
 	"testing"
@@ -179,91 +180,45 @@ func TestSharedUDPClientStateReplacementKeepsNewBindings(t *testing.T) {
 
 func TestUDPReplySocketLifecycle(t *testing.T) {
 	var pool udpReplySocketPool
+	defer pool.close()
 	destination := netip.MustParseAddrPort("1.1.1.1:53")
-	created := 0
-	create := func(netip.AddrPort) (*net.UDPConn, func(), error) {
-		created++
-		socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-		return socket, nil, err
-	}
-	first, release1, err := pool.get(destination, create)
-	if err != nil {
+	var first, second *udpReplySocketEntry
+	if err := pool.use(destination, newLoopbackUDPSocket, func(entry *udpReplySocketEntry) {
+		first = entry
+		if err := pool.use(destination, newLoopbackUDPSocket, func(shared *udpReplySocketEntry) {
+			if shared != entry {
+				t.Fatal("reply socket was not shared across clients")
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
 		t.Fatal(err)
 	}
-	release1()
-	second, release2, err := pool.get(destination, create)
-	if err != nil {
+	if err := pool.reset(); err != nil {
 		t.Fatal(err)
 	}
-	release2()
-	if first != second || created != 1 {
-		t.Fatalf("reply socket was not reused: first=%p second=%p created=%d", first, second, created)
-	}
-	if err = pool.close(); err != nil {
+	if err := pool.use(destination, newLoopbackUDPSocket, func(entry *udpReplySocketEntry) {
+		second = entry
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = pool.get(destination, create); err == nil {
-		t.Fatal("closed inbound accepted a reply socket")
+	if first == second {
+		t.Fatal("network reset did not replace the reply socket")
 	}
-	if _, err = first.conn.WriteToUDPAddrPort([]byte{1}, netip.MustParseAddrPort("127.0.0.1:9")); err == nil {
-		t.Fatal("UDP reply socket remained open after inbound closure")
+	probe := netip.MustParseAddrPort("127.0.0.1:9")
+	if _, err := first.conn.WriteToUDPAddrPort([]byte{1}, probe); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("reset socket: %v", err)
 	}
-}
-
-func TestUDPReplySocketPoolSharesAcrossClients(t *testing.T) {
-	var pool udpReplySocketPool
-	destination := netip.MustParseAddrPort("1.1.1.1:53")
-	created := 0
-	create := func(netip.AddrPort) (*net.UDPConn, func(), error) {
-		created++
-		socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-		return socket, nil, err
-	}
-	first, release1, err := pool.get(destination, create)
-	if err != nil {
+	if err := pool.close(); err != nil {
 		t.Fatal(err)
 	}
-	release1()
-	second, release2, err := pool.get(destination, create)
-	if err != nil {
-		t.Fatal(err)
+	if err := pool.use(destination, newLoopbackUDPSocket, nil); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("closed pool: %v", err)
 	}
-	release2()
-	if first != second || created != 1 {
-		t.Fatalf("reply socket was not shared: first=%p second=%p created=%d", first, second, created)
+	if _, err := second.conn.WriteToUDPAddrPort([]byte{1}, probe); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("closed socket: %v", err)
 	}
-	_ = pool.close()
-}
-
-func TestUDPReplySocketPoolResetsForNetworkChange(t *testing.T) {
-	var pool udpReplySocketPool
-	destination := netip.MustParseAddrPort("1.1.1.1:53")
-	created := 0
-	create := func(netip.AddrPort) (*net.UDPConn, func(), error) {
-		created++
-		socket, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-		return socket, nil, err
-	}
-	first, release1, err := pool.get(destination, create)
-	if err != nil {
-		t.Fatal(err)
-	}
-	release1()
-	if err = pool.reset(); err != nil {
-		t.Fatal(err)
-	}
-	second, release2, err := pool.get(destination, create)
-	if err != nil {
-		t.Fatal(err)
-	}
-	release2()
-	if first == second || created != 2 {
-		t.Fatalf("network reset did not replace the reply socket: first=%p second=%p created=%d", first, second, created)
-	}
-	if _, err = first.conn.WriteToUDPAddrPort([]byte{1}, netip.MustParseAddrPort("127.0.0.1:9")); err == nil {
-		t.Fatal("reset reply socket remained open")
-	}
-	_ = pool.close()
 }
 
 func TestUDPDirectReplyBindingChecksGeneration(t *testing.T) {
@@ -288,7 +243,7 @@ func TestUDPDirectReplyBindingChecksGeneration(t *testing.T) {
 
 // TestUDPReplySocketPoolShardsSpreadAcrossDestinationPort proves the reply
 // socket pool's shard selection actually uses the destination address, not
-// only its port. udpReplySockets.get is keyed by the original destination
+// only its port. udpReplySockets.use is keyed by the original destination
 // (see the caller in tc_connection.go), and real-world UDP destinations
 // overwhelmingly concentrate on a handful of well-known ports (443 for QUIC,
 // 53 for DNS, ...) while varying widely in address -- a shard key built from

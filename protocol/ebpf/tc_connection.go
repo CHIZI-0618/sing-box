@@ -241,7 +241,10 @@ func (w *tcPacketWriter) WritePacket(buffer *buf.Buffer, destination M.Socksaddr
 		rejected.reject(err)
 		return rejected.err()
 	}
-	entry, release, err := w.inbound.udpReplySockets.get(destinationAddress, w.replySocketFactory())
+	var writeErr error
+	err := w.inbound.udpReplySockets.use(destinationAddress, w.replySocketFactory(), func(entry *udpReplySocketEntry) {
+		_, writeErr = entry.conn.WriteToUDPAddrPort(buffer.Bytes(), w.key.Source)
+	})
 	if err != nil {
 		w.logReplySocketError(err)
 		if errors.Is(err, errUDPReplySocketCapacity) {
@@ -251,9 +254,7 @@ func (w *tcPacketWriter) WritePacket(buffer *buf.Buffer, destination M.Socksaddr
 		}
 		return err
 	}
-	defer release()
-	_, err = entry.conn.WriteToUDPAddrPort(buffer.Bytes(), w.key.Source)
-	return udpio.DatagramWriteResult(err)
+	return udpio.DatagramWriteResult(writeErr)
 }
 
 func (w *tcPacketWriter) ensureReplyBinding(destinationAddress netip.AddrPort) (udpRedirectBinding, error) {
@@ -310,7 +311,10 @@ func (w *tcPacketWriter) WritePacketBatch(buffers []*buf.Buffer, destinations []
 			rejectUDPReplies(&rejected, group.buffers, err)
 			continue
 		}
-		entry, release, err := w.inbound.udpReplySockets.get(group.source, w.replySocketFactory())
+		var writeErr error
+		err := w.inbound.udpReplySockets.use(group.source, w.replySocketFactory(), func(entry *udpReplySocketEntry) {
+			writeErr = entry.writer.WritePacketBatch(group.buffers, group.destinations)
+		})
 		if err != nil {
 			w.logReplySocketError(err)
 			if errors.Is(err, errUDPReplySocketCapacity) {
@@ -321,9 +325,7 @@ func (w *tcPacketWriter) WritePacketBatch(buffers []*buf.Buffer, destinations []
 			batchErr = errors.Join(batchErr, err)
 			continue
 		}
-		err = entry.writer.WritePacketBatch(group.buffers, group.destinations)
-		release()
-		batchErr = errors.Join(batchErr, err)
+		batchErr = errors.Join(batchErr, writeErr)
 	}
 	return errors.Join(batchErr, rejected.err())
 }

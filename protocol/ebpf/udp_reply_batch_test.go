@@ -119,3 +119,38 @@ func TestRedirectReplyBatchKeepsFatalAndRejectedPackets(t *testing.T) {
 		}
 	}
 }
+
+// Exercise binding checks, grouping and pool hits without socket I/O.
+func BenchmarkTCReplyBatch(b *testing.B) {
+	for _, tc := range []struct{ size, sources int }{{1, 1}, {16, 1}, {64, 1}, {16, 2}, {64, 8}} {
+		b.Run(strconv.Itoa(tc.size)+"/sources="+strconv.Itoa(tc.sources), func(b *testing.B) {
+			inbound := new(Inbound)
+			defer inbound.udpReplySockets.close()
+			key := udpSessionKey{Source: netip.MustParseAddrPort("192.0.2.1:1234"), Scope: udpSessionScopeLocalTC}
+			buffers := make([]*buf.Buffer, tc.size)
+			destinations := make([]M.Socksaddr, tc.size)
+			for j := range buffers {
+				dst := netip.AddrPortFrom(netip.MustParseAddr("192.0.2.2"), uint16(10000+j%tc.sources))
+				if j < tc.sources {
+					inbound.udpClientTable.setDirectBinding(key, dst, nil, 0)
+					err := inbound.udpReplySockets.use(dst, newLoopbackUDPSocket, func(entry *udpReplySocketEntry) {
+						entry.writer = discardReplyBatch{}
+					})
+					if err != nil {
+						b.Fatal(err)
+					}
+				}
+				buffers[j] = buf.As([]byte("payload"))
+				destinations[j] = M.SocksaddrFromNetIP(dst)
+			}
+			state, _ := inbound.udpClientTable.load(key)
+			writer := tcPacketWriter{inbound: inbound, key: key, clientState: state, newReplySocket: newLoopbackUDPSocket}
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := writer.WritePacketBatch(buffers, destinations); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

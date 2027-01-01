@@ -64,12 +64,13 @@ func (p *udpReplySocketPool) initialize() {
 	})
 }
 
-func (p *udpReplySocketPool) get(
+func (p *udpReplySocketPool) use(
 	source netip.AddrPort,
 	create func(netip.AddrPort) (*net.UDPConn, func(), error),
-) (*udpReplySocketEntry, func(), error) {
+	use func(*udpReplySocketEntry),
+) error {
 	p.initialize()
-	lease, err := p.pool.Acquire(source, func(source netip.AddrPort) (*udpReplySocketEntry, error) {
+	err := p.pool.Use(source, func(source netip.AddrPort) (*udpReplySocketEntry, error) {
 		socket, cleanup, createErr := create(source)
 		if createErr != nil {
 			return nil, createErr
@@ -87,14 +88,11 @@ func (p *udpReplySocketPool) get(
 			writer:  writer,
 			cleanup: cleanup,
 		}, nil
-	})
+	}, use)
 	if errors.Is(err, ebpfRuntime.ErrDeadlinePoolClosed) {
-		return nil, nil, net.ErrClosed
+		return net.ErrClosed
 	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return lease.Value(), lease.Release, nil
+	return err
 }
 
 func (p *udpReplySocketPool) snapshot() adapter.EBPFUDPReplySocketDiagnostics {
