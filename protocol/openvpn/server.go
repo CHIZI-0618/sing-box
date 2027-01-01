@@ -194,7 +194,7 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			if dialerErr != nil {
 				return dialerErr
 			}
-			listenConfig.Control = udpDialer.UDPListenerBaseControl()
+			listenConfig.Control = udpDialer.UDPListenerControl()
 		}
 		packetConn, err = s.listener.ListenUDPForTransport(listenConfig, func(raw *net.UDPConn) net.PacketConn {
 			tuneOpenVPNUDPSocket(raw)

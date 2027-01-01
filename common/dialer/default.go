@@ -511,11 +511,6 @@ func (d *DefaultDialer) listenSerialInterfacePacket(ctx context.Context, destina
 }
 
 func (d *DefaultDialer) UDPListenerControl() control.Func {
-	// External socket owners only expose a pre-bind control.
-	return AppendEBPFSelfBypass(d.networkManager, d.UDPListenerBaseControl())
-}
-
-func (d *DefaultDialer) UDPListenerBaseControl() control.Func {
 	listenerControl := d.udpListener.Control
 	if d.autoDetectBindFunc != nil && d.netns == "" && d.networkManager.AutoRedirectOutputMark() == 0 {
 		listenerControl = control.Append(listenerControl, d.autoDetectBindFunc)
@@ -553,9 +548,7 @@ func (d *DefaultDialer) NewUDPListenerConn(logger logger.Logger, network string,
 	if d.autoDetectBindFunc == nil || d.networkManager.InterfaceMonitor() == nil || d.netns != "" {
 		return conn
 	}
-	options := d.udpEgressOptions(network, logger)
-	options.Control = AppendEBPFSelfBypass(d.networkManager, options.Control)
-	return tun.NewUDPEgressConn(conn, options)
+	return d.newUDPEgressConn(conn, d.udpEgressOptions(network, logger))
 }
 
 type udpEgressAddFunc = func(int, netip.Prefix, control.Func) (func(), error)

@@ -225,21 +225,3 @@ func (d *DefaultDialer) dialSlowWithSelfBypass(dialer *tfo.Dialer, ctx context.C
 	}
 	return conn, nil
 }
-
-// AppendEBPFSelfBypass appends the eBPF self-bypass registration callback to a
-// socket control chain. It is also used by integrations that create sockets
-// outside DefaultDialer, such as endpoint-specific network stacks.
-func AppendEBPFSelfBypass(networkManager adapter.NetworkManager, controlFunc control.Func) control.Func {
-	tracker := ebpfsocket.RegistryFrom(networkManager)
-	if tracker == nil {
-		return controlFunc
-	}
-	selfBypassFunc := func(_ string, _ string, rawConn syscall.RawConn) error {
-		if !tracker.NeedsUserspaceRegistration() {
-			return nil
-		}
-		_, err := tracker.RegisterSocket(rawConn)
-		return err
-	}
-	return control.Append(controlFunc, selfBypassFunc)
-}

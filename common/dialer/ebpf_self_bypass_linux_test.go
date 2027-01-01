@@ -24,16 +24,6 @@ import (
 	commonEBPF "github.com/CHIZI-0618/sing-ebpf"
 )
 
-type noSelfBypassNetworkManager struct{ adapter.NetworkManager }
-
-func (noSelfBypassNetworkManager) EBPFSelfBypass() *commonEBPF.SelfBypass { return nil }
-
-func TestSelfBypassWithoutLocalInboundIsInert(t *testing.T) {
-	if AppendEBPFSelfBypass(noSelfBypassNetworkManager{}, nil) != nil {
-		t.Fatal("no tracker must mean no socket control callback")
-	}
-}
-
 func TestSelfBypassLifecycleContract(t *testing.T) {
 	tracker, err := commonEBPF.NewSelfBypassWithCapacity(1)
 	if err != nil {
@@ -45,20 +35,11 @@ func TestSelfBypassLifecycleContract(t *testing.T) {
 	}
 }
 
-func TestUDPListenerControlIncludesUserspaceSelfBypass(t *testing.T) {
-	tracker, err := commonEBPF.NewSelfBypassWithCapacity(1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tracker.Close()
-
-	dialer := &DefaultDialer{networkManager: &selfBypassTestNetworkManager{tracker: tracker}}
-	listenerControl := dialer.UDPListenerControl()
-	if listenerControl == nil {
-		t.Fatal("external UDP listeners need a self-bypass control")
-	}
-	if dialer.udpListener.Control != nil {
-		t.Fatal("ordinary UDP listeners should still register after bind")
+func TestUDPListenerControlLeavesRegistrationToOwner(t *testing.T) {
+	r := new(attemptRegistry)
+	d := &DefaultDialer{networkManager: &attemptManager{registry: r}}
+	if d.UDPListenerControl() != nil {
+		t.Fatal("bound UDP sockets must register only after bind")
 	}
 }
 

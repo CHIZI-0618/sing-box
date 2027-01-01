@@ -143,3 +143,46 @@ func TestDialSocketOwnerAndControlOrder(t *testing.T) {
 		t.Fatalf("registrations %d, lookups %d, released %v", r.next, r.readCount, r.released)
 	}
 }
+
+func TestUDPEgressReclaimsFailedAndRemovedMembers(t *testing.T) {
+	r := new(attemptRegistry)
+	m := &egressRegistrations{tracker: r, sockets: make(map[uint64]syscall.RawConn)}
+	config := net.ListenConfig{Control: m.register}
+	first, err := config.ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if duplicate, err := config.ListenPacket(t.Context(), "udp4", first.LocalAddr().String()); !errors.Is(err, syscall.EADDRINUSE) {
+		if duplicate != nil {
+			_ = duplicate.Close()
+		}
+		t.Fatalf("expected bind failure, got %v", err)
+	}
+	next, err := config.ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if !slices.Equal(r.released, []uint64{2}) {
+		t.Fatalf("failed bind released %v", r.released)
+	}
+	_ = first.Close()
+	last, err := config.ListenPacket(t.Context(), "udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer last.Close()
+	if !slices.Equal(r.released, []uint64{2, 1}) {
+		t.Fatalf("interface removal released %v", r.released)
+	}
+	m.release()
+	m.release()
+	slices.Sort(r.released)
+	if !slices.Equal(r.released, []uint64{1, 2, 3, 4}) {
+		t.Fatalf("transport close released %v", r.released)
+	}
+	if err := m.register("", "", nil); !errors.Is(err, net.ErrClosed) || r.next != 4 {
+		t.Fatalf("late registration: %v, registrations %d", err, r.next)
+	}
+}

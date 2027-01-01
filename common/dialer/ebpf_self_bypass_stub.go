@@ -8,6 +8,7 @@ import (
 	"net/netip"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/control"
 	M "github.com/sagernet/sing/common/metadata"
 
@@ -16,6 +17,10 @@ import (
 
 func appendEBPFOutboundPortReservation(_ adapter.NetworkManager, controlFunc control.Func, _, _ bool) control.Func {
 	return controlFunc
+}
+
+func (*DefaultDialer) newUDPEgressConn(conn *net.UDPConn, options tun.UDPEgressOptions) net.PacketConn {
+	return tun.NewUDPEgressConn(conn, options)
 }
 
 func (d *DefaultDialer) udpEgressControl() control.Func { return d.udpListener.Control }
@@ -36,8 +41,4 @@ func (d *DefaultDialer) dialSlowWithSelfBypass(dialer *tfo.Dialer, ctx context.C
 
 func bindEBPFSelfBypassPacketConnLifecycle(_ adapter.NetworkManager, conn net.PacketConn) (net.PacketConn, error) {
 	return conn, nil
-}
-
-func AppendEBPFSelfBypass(_ adapter.NetworkManager, controlFunc control.Func) control.Func {
-	return controlFunc
 }

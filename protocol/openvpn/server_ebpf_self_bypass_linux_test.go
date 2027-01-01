@@ -542,14 +542,11 @@ func TestServerEndpointDeviceStartFailureCleansUpEgressConn(t *testing.T) {
 		t.Fatalf("InterfaceFinder callback leaked after device start failure: active=%d", got)
 	}
 
-	// Cookie 1 is the primary listener registered post-bind; it must unregister before FD close.
-	records := registry.snapshot()
-	primaryRec, ok := records[1]
-	if !ok {
-		t.Fatalf("missing primary socket record in %+v", records)
-	}
-	if primaryRec.registerCount != 1 || primaryRec.unregisterCount != 1 || !primaryRec.fdOpenAtUnregister {
-		t.Fatalf("primary socket did not unregister while FD was open: %+v", primaryRec)
+	// The anchor and every live member must unregister before their FDs close.
+	for cookie, rec := range registry.snapshot() {
+		if rec.registerCount != 1 || rec.unregisterCount != 1 || !rec.fdOpenAtUnregister {
+			t.Errorf("socket %d did not unregister once while open: %+v", cookie, rec)
+		}
 	}
 
 	// Both the primary wildcard port and the non-default interface egress port must be released.
