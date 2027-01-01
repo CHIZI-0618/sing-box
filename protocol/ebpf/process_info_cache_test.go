@@ -4,9 +4,9 @@ package ebpf
 
 import (
 	"errors"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -85,74 +85,53 @@ func TestProcessInfoCacheIsBounded(t *testing.T) {
 }
 
 func TestProcessInfoCacheCombinesConcurrentMisses(t *testing.T) {
-	const callers = 32
-	cache := newProcessInfoCache()
-	key := processInfoCacheKey{processID: 42, userID: 1000}
-	info := &adapter.ConnectionOwner{ProcessID: 42, UserId: 1000, ProcessPaths: []string{"/bin/client"}}
-	lookupStarted := make(chan struct{})
-	releaseLookup := make(chan struct{})
-	var lookupCount atomic.Int32
-	resolve := func() (*adapter.ConnectionOwner, error) {
-		if lookupCount.Add(1) == 1 {
-			close(lookupStarted)
+	synctest.Test(t, func(t *testing.T) {
+		const callers = 32
+		cache := newProcessInfoCache()
+		key := processInfoCacheKey{processID: 42, userID: 1000}
+		info := &adapter.ConnectionOwner{ProcessID: 42, UserId: 1000, ProcessPaths: []string{"/bin/client"}}
+		releaseLookup := make(chan struct{})
+		var lookupCount atomic.Int32
+		resolve := func() (*adapter.ConnectionOwner, error) {
+			lookupCount.Add(1)
+			<-releaseLookup
+			return info, nil
 		}
-		<-releaseLookup
-		return info, nil
-	}
 
-	start := make(chan struct{})
-	results := make(chan *adapter.ConnectionOwner, callers)
-	resolved := make(chan bool, callers)
-	var ready sync.WaitGroup
-	ready.Add(callers)
-	for range callers {
-		go func() {
-			ready.Done()
-			<-start
-			result, err, performed := cache.loadOrResolve(key, resolve)
-			if err != nil {
-				t.Errorf("loadOrResolve: %v", err)
+		results := make(chan *adapter.ConnectionOwner, callers)
+		resolved := make(chan bool, callers)
+		for range callers {
+			go func() {
+				result, err, performed := cache.loadOrResolve(key, resolve)
+				if err != nil {
+					t.Errorf("loadOrResolve: %v", err)
+				}
+				results <- result
+				resolved <- performed
+			}()
+		}
+		synctest.Wait()
+		if count := lookupCount.Load(); count != 1 {
+			t.Fatalf("concurrent lookups started %d resolvers", count)
+		}
+		close(releaseLookup)
+
+		performedCount := 0
+		for range callers {
+			if result := <-results; result != info {
+				t.Fatalf("resolved process info = %v, want shared result", result)
 			}
-			results <- result
-			resolved <- performed
-		}()
-	}
-	ready.Wait()
-	close(start)
-	<-lookupStarted
-
-	deadline := time.Now().Add(time.Second)
-	for {
-		cache.access.Lock()
-		lookup := cache.inFlight[key]
-		allJoined := lookup != nil && lookup.waiters == callers-1
-		cache.access.Unlock()
-		if allJoined {
-			break
+			if <-resolved {
+				performedCount++
+			}
 		}
-		if time.Now().After(deadline) {
-			close(releaseLookup)
-			t.Fatal("concurrent process lookups did not join the in-flight lookup")
+		if count := lookupCount.Load(); count != 1 {
+			t.Fatalf("process resolver called %d times, want 1", count)
 		}
-		time.Sleep(time.Millisecond)
-	}
-	close(releaseLookup)
-
-	performedCount := 0
-	for range callers {
-		if result := <-results; result != info {
-			t.Fatalf("resolved process info = %v, want shared result", result)
+		if performedCount != 1 {
+			t.Fatalf("performed result reported %d times, want 1", performedCount)
 		}
-		if <-resolved {
-			performedCount++
-		}
-	}
-	if count := lookupCount.Load(); count != 1 {
-		t.Fatalf("process resolver called %d times, want 1", count)
-	}
-	if performedCount != 1 {
-		t.Fatalf("performed result reported %d times, want 1", performedCount)
-	}
+	})
 }
 
 // A negative lookup can expire before older positive entries. Replacing

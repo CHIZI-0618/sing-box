@@ -81,6 +81,19 @@ func BenchmarkTCProcessInfo(b *testing.B) {
 			}
 		}
 	})
+	b.Run("miss", func(b *testing.B) {
+		c := newProcessInfoCache()
+		info := &adapter.ConnectionOwner{}
+		resolve := func() (*adapter.ConnectionOwner, error) { return info, nil }
+		var id uint32
+		b.ReportAllocs()
+		for b.Loop() {
+			id++
+			if _, _, resolved := c.loadOrResolve(processInfoCacheKey{processID: id}, resolve); !resolved {
+				b.Fatal("unexpected hit")
+			}
+		}
+	})
 	b.Run("churn", func(b *testing.B) {
 		c := newProcessInfoCache()
 		now := time.Unix(100, 0)

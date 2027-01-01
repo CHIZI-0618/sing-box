@@ -31,22 +31,17 @@ type processInfoCacheEntry struct {
 	expiresAt time.Time
 }
 
-type processInfoLookup struct {
-	done    chan struct{}
-	waiters int
-}
-
 type processInfoCache struct {
 	access     sync.Mutex
 	nextExpiry time.Time
 	entries    map[processInfoCacheKey]processInfoCacheEntry
-	inFlight   map[processInfoCacheKey]*processInfoLookup
+	inFlight   map[processInfoCacheKey]chan struct{}
 }
 
 func newProcessInfoCache() *processInfoCache {
 	return &processInfoCache{
 		entries:  make(map[processInfoCacheKey]processInfoCacheEntry),
-		inFlight: make(map[processInfoCacheKey]*processInfoLookup),
+		inFlight: make(map[processInfoCacheKey]chan struct{}),
 	}
 }
 
@@ -131,22 +126,28 @@ func (c *processInfoCache) loadOrResolve(
 			c.access.Unlock()
 			return info, err, false
 		}
-		if lookup, loaded := c.inFlight[key]; loaded {
-			lookup.waiters++
-			done := lookup.done
+		if done, pending := c.inFlight[key]; pending {
+			if done == nil {
+				done = make(chan struct{})
+				c.inFlight[key] = done
+			}
 			c.access.Unlock()
 			<-done
 			continue
 		}
-		lookup := &processInfoLookup{done: make(chan struct{})}
-		c.inFlight[key] = lookup
+		// Most misses have no concurrent waiters. Only the first waiter
+		// needs to allocate a notification channel.
+		c.inFlight[key] = nil
 		c.access.Unlock()
 
 		info, err := resolve()
 		c.access.Lock()
 		c.storeLocked(key, info, err, time.Now())
+		done := c.inFlight[key]
 		delete(c.inFlight, key)
-		close(lookup.done)
+		if done != nil {
+			close(done)
+		}
 		c.access.Unlock()
 		return info, err, true
 	}
